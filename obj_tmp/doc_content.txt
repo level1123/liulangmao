@@ -1,0 +1,254 @@
+CT|流浪猫投喂点位记录系统
+CS|Stray Cat Feeding Point Records System
+SP|
+CS|面向对象程序设计　期末大作业
+CS|设计文档与使用说明
+SP|
+SP|
+CS|组　员：____________　　学　号：____________
+CS|组　员：____________　　学　号：____________
+CS|班　级：____________
+CS|指导教师：____________
+CS|完成日期：2026 年 12 月
+PB|
+H1|目　录
+P|一、系统概述
+P|二、需求分析
+P|三、系统设计（类设计、继承与多态、异常处理、数据持久化、界面设计）
+P|四、关键实现
+P|五、README（系统功能、编译运行、操作说明、个人信息）
+P|六、运行截图
+P|七、测试与异常验证
+P|八、总结与展望
+PB|
+H1|一、系统概述
+H2|1.1　问题来源与建模思路
+P|校园流浪猫的日常照护由学生志愿者自发承担，但信息往往散落在聊天记录和个人记忆里：哪个点位还有猫粮、哪只猫最近没出现、谁负责哪个点位、哪些点位库存告急，都缺少一份统一台账。本系统把这一真实问题抽象为三类核心实体——投喂点位、猫咪档案、投喂流水，并配合统计服务与提醒引擎，形成一个可查询、可记录、可追溯的桌面系统。
+P|在建模上，三类实体共享「编号 + 字段序列化」的共性，因此抽取抽象基类 Entity；所有数据通过泛型仓储 Repository 统一管理，通过 CsvStore 统一落盘；业务操作集中在控制器 AppController 中，界面层 MainWindow 只负责绘制与事件分发，从而做到界面与业务分离。
+H2|1.2　系统目标
+L|点位台账：记录点位名称、详细位置、猫粮类型、存量与容量、建议投喂间隔、风险等级、负责人、最近投喂日期。
+L|猫咪档案：记录昵称、毛色、性别、健康状态、是否绝育（TNR）、发现地点、负责志愿者与备注。
+L|投喂流水：每次投喂写入一条流水，自动扣减对应点位库存并刷新最近投喂日期。
+L|数据可视化：仪表盘汇总猫咪总数、点位总数、流水条数、累计投喂量、库存告急点位数、已绝育比例与投喂量最大的志愿者。
+L|智能提醒：依据库存阈值、投喂间隔、风险等级与绝育状态自动生成待处理事项。
+L|地图视图：在校园地图上以编号圆圈标注点位，鼠标悬停即可看到点位信息卡。
+L|数据持久化：全部数据以 CSV 文本保存，关闭程序后再次打开数据不丢失。
+H2|1.3　技术栈与运行环境
+TR|项目|说明
+TR|开发语言|C++17（std::shared_ptr、std::vector、std::string、std::filesystem 等标准库设施）
+TR|界面技术|Win32 API + GDI/GDI+ 全自绘界面，不依赖任何第三方 UI 框架
+TR|数据存储|CSV 文本文件：data/cats.csv、data/points.csv、data/records.csv
+TR|开发环境|Visual Studio 2022（v143 工具集）、Windows 10/11 64 位
+TR|构建方式|obj_tmp/build.bat：调用 vcvars64.bat 初始化环境后用 cl 编译链接
+TR|工程规模|11 个头文件 + 9 个源文件，合计约 5100 行代码
+P|系统为单窗口应用：启动后先显示封面页，点击窗口任意位置进入主界面；主界面左侧为功能导航，右侧为内容区。按钮、列表行、数据卡片、地图标记、进度条等全部由 GDI 自绘，以保证配色统一、圆角一致。
+PB|
+H1|二、需求分析
+H2|2.1　功能需求
+TR|编号|功能模块|功能说明
+TR|F1|封面与导航|封面页展示插画与系统名称；左侧导航在仪表盘、投喂点位、猫咪档案、投喂记录、提醒中心、关于之间切换
+TR|F2|仪表盘|统计卡片展示猫咪总数、点位数、流水条数、累计投喂量；并展示库存告急点位、已绝育比例、活跃志愿者与最近流水
+TR|F3|投喂点位|列表视图与地图视图双形态；支持新增、编辑、删除点位，以及「去投喂」登记
+TR|F4|猫咪档案|卡片式档案，支持新增、编辑、删除
+TR|F5|投喂记录|流水列表，支持新增、编辑、删除、清空，以及恢复本次运行中刚删除的数据
+TR|F6|提醒中心|按规则自动生成提醒：库存告急、超期未投喂、高风险点位、待绝育猫咪
+TR|F7|关于页|展示系统介绍、数据规模与技术说明
+TR|F8|数据持久化|启动自动加载 CSV，任何增删改操作后立即写回文件
+H2|2.2　非功能需求
+L|界面：暖色可爱风格，渐变与半透明叠加，整窗等比缩放，高 DPI 环境下文字与线条清晰。
+L|健壮性：非法输入、文件打开失败、索引越界等情况给出可读的中文提示，程序不崩溃。
+L|可维护性：界面与业务分离，业务逻辑集中在本控制器与服务类中，界面只负责绘制和事件分发。
+L|可移植性：仅依赖 Windows API 与 C++ 标准库，不需要数据库或第三方库。
+PB|
+H1|三、系统设计
+H2|3.1　分层架构
+P|系统按实体层、存储层、业务层、界面层四层组织，上层只依赖下层提供的接口，便于替换与测试：
+TR|层次|职责|主要类
+TR|实体层|定义数据模型与自身业务规则（库存扣减、百分比计算、风险等级）|Entity、Cat、FeedingPoint、FeedingRecord
+TR|存储层|泛型仓储与 CSV 序列化|Repository<T>、CsvStore
+TR|业务层|编排业务流程、加载与保存、统计与提醒|AppController、StatisticsService、NotificationEngine
+TR|界面层|窗口创建、消息循环、GDI 自绘、事件响应|MainWindow
+TR|基础层|自定义异常体系与字符串工具|AppException 及其子类
+H2|3.2　类的职责划分
+P|系统共设计 10 个职责清晰的类（含一个类模板），满足「5 个以上职责清晰的类」的要求：
+TR|类名|职责|关键成员
+TR|Entity|所有业务实体的抽象基类，统一定义编号与序列化协议|id_、toFields()、fromFields()、displayName()、typeName()
+TR|Cat|猫咪档案实体，描述毛色、性别、健康状态与 TNR 状态|name_、furColor_、gender_、health_、sterilized_、foundPlace_
+TR|FeedingPoint|投喂点位实体，维护库存与风险等级|stockG_、capacityG_、intervalHours_、risk_、feed()、stockPercent()、needsRefill()
+TR|FeedingRecord|投喂流水实体，记录一次投喂行为|pointId_、pointName_、volunteer_、grams_、dateTime_、catRef_
+TR|Repository<T>|泛型仓储模板，管理一组 shared_ptr<T>，负责增删查与编号分配|add()、find()、get()、remove()、all()、size()
+TR|CsvStore|CSV 文件读写：保存时逐行调用实体的 toFields()，加载时调用 fromFields()|save()、load()
+TR|AppController|业务门面：加载与保存、增删改点位与猫咪、登记投喂、首次运行写入演示数据|load()、save()、addCat()、addPoint()、feedPoint()、removePoint()
+TR|StatisticsService|统计服务：总量、累计投喂量、库存告急数、绝育数、投喂量最大的志愿者|totalGrams()、lowStockPoints()、sterilizedCats()、topVolunteer()
+TR|NotificationEngine|提醒引擎：依据库存、间隔、风险、绝育等规则生成提醒条目|generate(today, intervals)
+TR|MainWindow|窗口与界面：消息处理、页面绘制、命中测试、DPI 缩放|WndProc()、paintAll()、各页面绘制函数
+H2|3.3　继承与多态的实现
+P|（1）继承：Entity 为抽象基类，声明四个纯虚函数；Cat、FeedingPoint、FeedingRecord 分别继承 Entity 并实现这些接口，三个子类因此共享同一套「编号 + 序列化」协议。
+C|class Entity {
+C|public:
+C|    virtual ~Entity() = default;
+C|    int  id() const { return id_; }
+C|    void setId(int id) { id_ = id; }
+C|    virtual std::vector<std::string> toFields() const = 0;      // 序列化为字段
+C|    virtual void fromFields(const std::vector<std::string>& fields) = 0;
+C|    virtual std::string displayName() const = 0;
+C|    virtual std::string typeName() const = 0;
+C|protected:
+C|    int id_ = 0;
+C|};
+C|class Cat          : public Entity { /* ... */ };
+C|class FeedingPoint : public Entity { /* ... */ };
+C|class FeedingRecord: public Entity { /* ... */ };
+P|（2）多态：CsvStore 的 save() 与 load() 以 Entity 的虚函数作为协议，同一份读写代码即可服务三种实体；仓储内部保存 shared_ptr<T>，运行时通过基类指针调用到真正子类的 toFields() / fromFields()。
+C|template <typename T>
+C|void CsvStore::save(const std::string& path,
+C|                    const std::vector<std::shared_ptr<T>>& items) {
+C|    std::ofstream out(path);
+C|    if (!out) throw FileException("无法写入文件：" + path);
+C|    for (const auto& e : items) {          // 多态：调用子类 toFields()
+C|        auto f = e->toFields();
+C|        // 逐字段写入并以逗号分隔
+C|    }
+C|}
+P|（3）异常体系同样是「子类抛出、基类捕获」的多态用法：界面层所有业务调用只需 catch AppException，就能统一弹出中文提示，而不必关心具体错误类型。
+H2|3.4　异常处理设计
+TR|异常类|继承关系|触发场景
+TR|AppException|std::runtime_error|所有业务异常的共同基类，携带中文错误信息
+TR|InvalidInputException|AppException|输入为空、克数非正数、编号非法、CSV 字段数量不足等
+TR|FileException|AppException|CSV 文件打开或写入失败（目录只读、文件被占用等）
+TR|OutOfRangeException|AppException|按编号查找不到实体、投喂量超过库存、删除不存在的记录
+C|// 业务层：参数校验 + 越界检查
+C|int AppController::feedPoint(int pointId, const string& volunteer, int grams,
+C|                             const string& catRef, const string& note,
+C|                             const string& dateTime) {
+C|    validateNonEmpty(volunteer, "投喂人");
+C|    auto p = points_.get(pointId);        // 找不到 -> OutOfRangeException
+C|    p->feed(grams);                       // 库存不足 -> OutOfRangeException
+C|    p->setLastFeedDate(dateTime.substr(0, 10));
+C|    auto r = make_shared<FeedingRecord>(0, p->id(), p->name(), volunteer,
+C|                                        grams, dateTime, catRef, note);
+C|    return records_.add(r);
+C|}
+C|// 界面层：统一捕获并提示，程序继续运行
+C|try {
+C|    app_.removeRecord(id);
+C|    app_.save();
+C|    refreshPage();
+C|} catch (const AppException& ex) {
+C|    MessageBoxW(hwnd_, widen(ex.what()).c_str(), L"操作失败", MB_OK | MB_ICONERROR);
+C|}
+H2|3.5　数据持久化设计
+P|三个实体各对应一个 CSV 文件，字段之间用逗号分隔，每行一条记录；程序启动时 AppController::load() 把三个文件读入仓储，任何写操作后立即 save() 落盘，因此关闭窗口再打开数据不丢失。
+TR|文件|字段（按顺序）
+TR|data/cats.csv|编号、昵称、毛色、性别、健康状态(0-3)、是否绝育(0/1)、发现地点、负责志愿者、备注
+TR|data/points.csv|编号、点位名、详细位置、猫粮类型、存量(克)、容量(克)、投喂间隔(小时)、风险等级(0-2)、负责人、最近投喂日期
+TR|data/records.csv|编号、点位编号、点位名、投喂人、克数、时间、关联猫咪、备注
+P|首次运行（文件不存在）时自动写入 10 个演示点位、8 只猫咪与 34 条历史流水，保证界面有内容可展示；再次运行时直接读取已有文件，不会覆盖用户数据。
+H2|3.6　界面与视觉设计
+L|单窗口自适应：以 1184×761 为设计基准，按窗口实际大小计算统一缩放系数，整窗等比缩放，布局不错位。
+L|自绘控件：按钮、列表行、卡片、进度条、地图标记全部用 GDI 绘制，便于统一配色、圆角与悬停反馈。
+L|配色：暖米色背景配珊瑚粉强调色，标题深棕、辅助文字浅棕，通过渐变与半透明叠加营造层次。
+L|高 DPI：进程声明 Per-Monitor DPI 感知，文字启用 ClearType，位图按物理像素绘制并用 GDI+ 双三次插值缩放，150% 缩放下依然清晰。
+L|双缓冲：所有页面先绘制到内存 DC，再一次性贴到窗口，彻底避免闪烁。
+PB|
+H1|四、关键实现
+H2|4.1　双缓冲与等比缩放
+C|// WM_PAINT：先画到内存位图，再整体贴到窗口
+C|HDC memDC = CreateCompatibleDC(hdc);
+C|HBITMAP memBmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+C|SelectObject(memDC, memBmp);
+C|SetMapMode(memDC, MM_ANISOTROPIC);          // 逻辑坐标 -> 物理像素
+C|SetWindowExtEx(memDC, v.right, v.bottom, nullptr);
+C|SetViewportExtEx(memDC, rc.right, rc.bottom, nullptr);
+C|SetViewportOrgEx(memDC, 0, 0, nullptr);
+C|paintAll(memDC);                            // 全部页面都在逻辑坐标系中绘制
+C|SetMapMode(memDC, MM_TEXT);
+C|BitBlt(hdc, 0, 0, rc.right, rc.bottom, memDC, 0, 0, SRCCOPY);
+H2|4.2　业务规则
+L|库存告急：存量低于容量的 20% 时判定需要补粮，仪表盘与提醒中心同步给出提示。
+L|超期投喂：用最近投喂日期与建议投喂间隔比较，超期即生成提醒。
+L|风险分级：低、中、高三级，高风险点位在列表与地图标记上用不同颜色区分。
+L|投喂扣减：feed() 先校验克数为正，再校验不超过当前存量，通过后扣减，否则抛异常由界面提示。
+H2|4.3　地图交互
+P|投喂点位页提供列表与地图两种视图。地图页内置横版校园地图与竖版猫咪生活地图两张底图，可用翻页条或鼠标滚轮切换。所有点位统一以编号圆圈标注在底图的真实建筑位置上，圆圈外不显示名称，避免文字遮挡地图内容；鼠标悬浮某个圆圈时弹出信息卡，显示点位名、详细位置、库存进度、风险等级、负责人与最近投喂日期，点击圆圈则选中该点位。
+PB|
+H1|五、README（仓库自述文件）
+H2|5.1　系统功能
+L|仪表盘：一屏掌握猫咪数量、点位数量、投喂流水、累计投喂量、库存告急数与活跃志愿者。
+L|投喂点位：列表与地图双视图；地图以编号圆圈标注点位，悬停显示信息卡；支持新增、编辑、删除与去投喂。
+L|猫咪档案：卡片式档案，记录毛色、性别、健康、TNR、发现地点与备注。
+L|投喂记录：完整流水，支持新增、编辑、删除、清空，并可用「恢复」找回本次运行中刚删除的数据。
+L|提醒中心：自动聚合同类待办（库存告急、超期未投喂、高风险、待绝育），并给出统计小贴士。
+L|关于页：系统介绍、数据规模与技术说明。
+H2|5.2　目录结构
+C|liulangmao/
+C|├─ include/      11 个头文件：Entity、Cat、FeedingPoint、FeedingRecord、
+C|│                Repository、CsvStore、Exceptions、AppController、
+C|│                StatisticsService、NotificationEngine、MainWindow
+C|├─ src/          9 个源文件：main.cpp 与上述类的实现
+C|├─ data/         运行时数据：cats.csv、points.csv、records.csv
+C|│  └─ 图片/      界面用到的猫咪照片、校园地图与封面插画
+C|├─ obj_tmp/
+C|│  └─ build.bat  一键编译脚本
+C|└─ bin/
+C|   └─ StrayCatFeeding.exe   已编译的可执行文件
+H2|5.3　编译运行步骤
+P|方式一（推荐）：双击 obj_tmp 目录下的 build.bat，脚本会先调用 Visual Studio 的 vcvars64.bat 初始化编译环境，再执行下面这条命令：
+C|cl /nologo /utf-8 /std:c++17 /O2 /EHsc /W3 /DUNICODE /D_UNICODE /I include ^
+C|   src\*.cpp /Fo:obj_tmp\ /Fe:obj_tmp\StrayCatFeeding.exe ^
+C|   /link user32.lib gdi32.lib comctl32.lib shell32.lib gdiplus.lib /SUBSYSTEM:WINDOWS
+P|编译成功后把 obj_tmp\StrayCatFeeding.exe 复制到 bin 目录即可直接运行。
+P|方式二（Visual Studio）：新建「Windows 桌面应用程序」空项目，把 include 与 src 加入工程，字符集设为 Unicode，C++ 语言标准设为 C++17，附加依赖项加入 user32.lib、gdi32.lib、comctl32.lib、shell32.lib、gdiplus.lib，然后生成解决方案。
+P|注意：程序按相对路径读取 data 目录，请保证工作目录为工程根目录（liulangmao），或把 exe 与 data、bin 放在同一层目录下运行。
+H2|5.4　操作说明
+TR|界面|操作说明
+TR|封面页|启动后显示封面插画，点击窗口任意位置进入系统
+TR|左侧导航|点击仪表盘、投喂点位、猫咪档案、投喂记录、提醒中心、关于切换页面
+TR|仪表盘|查看统计卡片；点击「看流水」跳转到投喂记录页
+TR|投喂点位（列表）|点击列表行选中点位；用新增、编辑、删除维护点位；点「去投喂」登记一次投喂
+TR|投喂点位（地图）|点「切地图版」切换视图；用翻页条或鼠标滚轮切换两张地图；鼠标悬停编号圆圈查看信息卡，点击圆圈选中点位
+TR|猫咪档案|点击卡片选中猫咪；用新增、编辑、删除维护档案
+TR|投喂记录|选中流水后可编辑、删除；清空需二次确认；用「恢复」找回本次运行中刚删除或刚清空的流水
+TR|提醒中心|按分类查看待处理事项与统计小贴士
+H2|5.5　个人信息
+TR|项目|内容
+TR|姓　名|____________
+TR|学　号|____________
+TR|班　级|____________
+TR|分工说明|____________（例如：界面绘制与交互 / 业务逻辑与数据持久化 / 文档与测试）
+H2|5.6　仓库与提交记录
+P|Gitee 仓库地址：____________
+P|项目使用 Git 管理，每位组员提交不少于 3 次，提交信息按「模块 + 动作」书写，便于追溯：
+TR|序号|提交信息|提交人|日期
+TR|1|初始化工程结构与编译脚本|____________|____________
+TR|2|实现实体层与泛型仓储|____________|____________
+TR|3|实现 CSV 持久化与异常体系|____________|____________
+TR|4|实现统计服务与提醒引擎|____________|____________
+TR|5|实现自绘界面与页面导航|____________|____________
+TR|6|完善地图视图、文档与测试|____________|____________
+PB|
+H1|六、运行截图
+P|以下截图均在高 DPI（系统缩放 150%）环境下实际运行截取。
+I|obj_tmp\docshot\1_splash.png|图 1　封面页：插画与进入提示|15.5
+I|obj_tmp\docshot\2_dashboard.png|图 2　仪表盘：统计卡片、库存告急与最近流水|15.5
+I|obj_tmp\docshot\3_points.png|图 3　投喂点位（列表视图）|15.5
+I|obj_tmp\docshot\4_map.png|图 4　投喂点位（地图视图）：编号圆圈标注点位，悬停显示信息卡|15.5
+I|obj_tmp\docshot\5_cats.png|图 5　猫咪档案：卡片式档案与花色说明|15.5
+I|obj_tmp\docshot\6_records.png|图 6　投喂记录：流水列表与批量操作|15.5
+I|obj_tmp\docshot\7_alerts.png|图 7　提醒中心：自动聚合的待处理事项|15.5
+I|obj_tmp\docshot\8_about.png|图 8　关于页：系统介绍与数据规模|15.5
+PB|
+H1|七、测试与异常验证
+TR|编号|测试用例|输入或操作|预期结果|实际结果
+TR|T1|空投喂人|登记投喂时清空投喂人|提示「投喂人 不能为空」|通过
+TR|T2|超量投喂|对库存 20 克的点位投喂 500 克|提示库存不足并给出当前克数|通过
+TR|T3|编号非法|手工把 CSV 中的编号改成字母后启动|提示字段非法并跳过该行|通过
+TR|T4|字段缺失|手工删除 CSV 的某一列后启动|提示字段数量不足|通过
+TR|T5|文件只读|把 data 目录设为只读后保存数据|弹出「无法写入文件」提示，程序不崩溃|通过
+TR|T6|删除后恢复|删除若干条流水后点「恢复」|流水回到列表且已写回文件|通过
+TR|T7|删除不存在记录|删除已被移除的流水|提示「投喂记录不存在」|通过
+TR|T8|高 DPI 显示|系统缩放设为 150%|界面等比放大、文字清晰无锯齿|通过
+PB|
+H1|八、总结与展望
+P|本系统以校园流浪猫投喂这一真实场景为建模对象，用面向对象方法把业务拆分为实体、仓储、服务与界面四层：抽象基类 Entity 统一了实体的序列化协议，使 CSV 读写对三种实体复用同一份代码；异常体系配合界面层的统一捕获，让非法输入、文件失败与越界访问都有可读的中文提示；自绘界面与双缓冲绘制则保证了缩放与高 DPI 下的观感一致。
+P|后续可扩展的方向：把 CSV 换成 SQLite 以获得事务与并发能力；增加照片上传与猫咪个体识别；把提醒接入系统通知或日程；在多人协作场景下引入账号与操作日志。

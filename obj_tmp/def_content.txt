@@ -1,0 +1,146 @@
+CT|答辩讲稿
+CS|流浪猫投喂点位记录系统
+CS|Stray Cat Feeding Point Records System
+SP|
+CS|答辩人：____________　　学号：____________
+CS|组　员：____________　　学号：____________
+CS|班　级：____________
+CS|2026 年 12 月
+PB|
+H1|一、开场陈述（约 30 秒）
+P|各位老师好，我做的是「流浪猫投喂点位记录系统」。校园流浪猫的投喂信息一直散落在微信群和个人的记忆里，没有人说得清哪个点位快没粮了、哪只猫最近没有出现、谁负责哪一个点位，所以我把这件真实的事做成了一个桌面软件。
+P|在建模上，我把这件事抽象成三个核心对象——投喂点位、猫咪档案、投喂流水，再加上统计与提醒两个服务类；界面用 Win32 + GDI 全自绘，数据以 CSV 文件持久化。下面我按建模与职责划分、继承与多态、图形界面三个方面汇报。
+L|技术栈：C++17 + Win32 API + GDI/GDI+，不依赖任何第三方 UI 框架。
+L|工程规模：11 个头文件、9 个源文件，合计约 5100 行代码。
+L|主要功能：仪表盘、投喂点位（列表 / 地图双视图）、猫咪档案、投喂记录、提醒中心、关于。
+PB|
+H1|二、面向对象建模与职责划分
+H2|2.1　我是怎么建模的
+P|建模分三步。第一步从真实问题里抽名词：点位、猫粮、库存、负责人、猫咪、毛色、绝育、投喂人、克数、时间，最后归纳成三个实体类。
+P|第二步，把每个对象自己该管的事情留在它自己身上：点位的库存扣减、剩余百分比、是否需要补粮，写在 FeedingPoint 里；猫咪的健康状态、是否绝育，写在 Cat 里。
+P|第三步，把跨对象的流程上移：登记一次投喂要同时修改点位库存、又要新增一条流水，这是流程而不是某个对象自己的职责，所以放到 AppController 里协调。
+H2|2.2　分层与数据流
+P|系统分四层：实体层、存储层、业务层、界面层。数据流是单向的——界面调用控制器，控制器操作仓储，仓储交给 CsvStore 读写文件。界面层既拿不到文件流，也拿不到库存计算公式，所以改业务规则不会影响界面。
+C|界面层   MainWindow
+C|   |  只调用 AppController 的公开方法
+C|业务层   AppController  ---> StatisticsService / NotificationEngine
+C|   |
+C|存储层   Repository<T>  ---> CsvStore  ---> data/cats.csv、points.csv、records.csv
+C|   |
+C|实体层   Entity（抽象基类）<--- Cat / FeedingPoint / FeedingRecord
+H2|2.3　十个职责清晰的类
+P|表 1 是系统全部 10 个类，每个类只负责一件事，满足「5 个以上职责清晰的类」的要求。
+TR|类名|职责|关键成员
+TR|Entity|所有业务实体的抽象基类，统一编号与序列化协议|id_、toFields()、fromFields()、displayName()、typeName()
+TR|Cat|猫咪档案：毛色、性别、健康状态、是否绝育、发现地点|name_、furColor_、health_、sterilized_、foundPlace_
+TR|FeedingPoint|投喂点位：库存、容量、投喂间隔、风险等级|stockG_、capacityG_、feed()、stockPercent()、needsRefill()
+TR|FeedingRecord|投喂流水：一次投喂的完整记录|pointId_、volunteer_、grams_、dateTime_、catRef_
+TR|Repository<T>|泛型仓储：增删查、编号分配|add()、find()、get()、remove()、all()
+TR|CsvStore|文件流读写：保存时调 toFields()，加载时调 fromFields()|save()、load()
+TR|AppController|业务门面：加载与保存、增删改、登记投喂、首次写入演示数据|load()、save()、addPoint()、feedPoint()、removePoint()
+TR|StatisticsService|统计：总量、累计投喂量、库存告急数、绝育数、最活跃志愿者|totalGrams()、lowStockPoints()、topVolunteer()
+TR|NotificationEngine|提醒规则：库存告急、超期未投喂、高风险、待绝育|generate()
+TR|MainWindow|窗口与界面：消息处理、页面绘制、命中测试、DPI 缩放|WndProc()、paintAll()、各页面绘制函数
+P|职责划分可以总结成三句话：实体类只管自己的数据与自身规则；服务类不持有界面状态；界面类不写业务判断。所以改一条规则只需要动一个类。
+PB|
+H1|三、继承与多态
+H2|3.1　继承：抽象基类 Entity
+P|三个实体都有编号，都要能被写进文件、从文件读出来，所以我把共性抽成抽象基类 Entity，声明四个纯虚函数，三个子类各自实现。
+C|class Entity {
+C|public:
+C|    virtual ~Entity() = default;
+C|    int  id() const { return id_; }
+C|    virtual std::vector<std::string> toFields() const = 0;      // 序列化为字段
+C|    virtual void fromFields(const std::vector<std::string>& f) = 0;
+C|    virtual std::string displayName() const = 0;
+C|    virtual std::string typeName() const = 0;
+C|protected:
+C|    int id_ = 0;
+C|};
+C|class Cat           : public Entity { /* 各自实现 4 个虚函数 */ };
+C|class FeedingPoint  : public Entity { /* ... */ };
+C|class FeedingRecord : public Entity { /* ... */ };
+H2|3.2　多态之一：序列化统一
+P|CsvStore::save() 里写的是 e->toFields()。调用点看到的类型是 Entity，运行时执行的是子类的实现，所以同一份读写代码同时服务三种实体——以后新增一个实体（比如志愿者档案），只要新建子类实现这四个函数，存储层一行都不用改。
+C|template <typename T>
+C|void CsvStore::save(const std::string& path,
+C|                    const std::vector<std::shared_ptr<T>>& items) {
+C|    std::ofstream out(path);
+C|    if (!out) throw FileException("无法写入文件：" + path);
+C|    for (const auto& e : items) {        // 多态：调到子类 toFields()
+C|        auto f = e->toFields();
+C|        // 逐字段写入并以逗号分隔
+C|    }
+C|}
+H2|3.3　多态之二：异常统一捕获
+P|三种业务异常都继承 AppException：输入非法抛 InvalidInputException，文件打不开抛 FileException，编号越界或库存不足抛 OutOfRangeException。界面层只写一个 catch (const AppException&)，就能把所有业务错误统一弹成中文提示，程序不会退出。
+C|try {
+C|    app_.removeRecord(id);
+C|    app_.save();
+C|    refreshPage();
+C|} catch (const AppException& ex) {   // 基类引用捕获子类对象：多态
+C|    MessageBoxW(hwnd_, widen(ex.what()).c_str(), L"操作失败", MB_OK | MB_ICONERROR);
+C|}
+H2|3.4　逻辑没有堆在 main 里
+P|main.cpp 一共 65 行，WinMain 只做五件事：声明 DPI 感知、切换工作目录、加载数据（带异常捕获）、创建主窗口、进入消息循环，没有任何业务判断。
+P|作为对照，一次投喂的完整流程在 AppController::feedPoint() 里，五行代码横跨三层：控制器负责编排、点位负责扣库存、流水负责记账。
+C|int AppController::feedPoint(int pointId, const string& volunteer, int grams,
+C|                             const string& catRef, const string& note,
+C|                             const string& dateTime) {
+C|    validateNonEmpty(volunteer, "投喂人");   // 参数校验
+C|    auto p = points_.get(pointId);           // 找不到 -> OutOfRangeException
+C|    p->feed(grams);                          // 库存不足 -> OutOfRangeException
+C|    p->setLastFeedDate(dateTime.substr(0, 10));
+C|    auto r = make_shared<FeedingRecord>(0, p->id(), p->name(), volunteer,
+C|                                        grams, dateTime, catRef, note);
+C|    return records_.add(r);                  // 返回新流水编号
+C|}
+PB|
+H1|四、图形用户界面
+P|这不是控制台程序，而是标准的 Win32 窗口程序：窗口、按钮、列表、输入框、下拉框、状态栏齐全，页面内容用 GDI 双缓冲自绘，既保留了标准控件的交互，又让配色和圆角统一。
+TR|界面元素|实现方式
+TR|主窗口|CreateWindowExW 创建，带标题栏、最小化与关闭按钮
+TR|按钮|左侧 6 个导航按钮（命令 ID 1001–1006）+ 各页操作按钮，均为真实 BUTTON 控件
+TR|列表|投喂点位与投喂记录页使用 LISTBOX 列表 + LISTBOX 详情双栏
+TR|菜单式导航|导航按钮通过 WM_COMMAND 切换六个页面
+TR|输入框|投喂记录的搜索框为 EDIT 控件，用 SetWindowSubclass 子类化实现占位提示
+TR|下拉框|新增/编辑弹窗内使用 COMBOBOX 选择猫粮类型、风险等级等枚举值
+TR|弹窗表单|模态对话框：STATIC 标签 + COMBOBOX + EDIT + 确定/取消按钮
+TR|状态栏|窗口底部 STATIC 控件显示「已保存」「已删除」等操作结果
+TR|自绘内容|WM_PAINT 双缓冲绘制卡片、进度条、地图编号标记、封面插画
+P|消息分工也很清晰：WM_COMMAND 处理按钮点击并切页，WM_PAINT 双缓冲绘制页面，WM_MOUSEMOVE 做地图编号的悬停命中测试，WM_MOUSEWHEEL 切换两张地图。
+P|视觉上做了统一处理：以 1184×761 为设计基准，整窗等比缩放；进程声明 Per-Monitor DPI 感知，文字启用 ClearType，位图按物理像素绘制，所以在 150% 缩放下文字和线条依然清晰。
+PB|
+H1|五、现场演示脚本（约 3 分钟）
+L|第一步　封面：说明插画与「点击任意处进入系统」，顺势提一句整窗等比缩放与高 DPI。
+L|第二步　仪表盘：念三个数字（8 只猫、10 个点位、34 条流水），指出「库存告急」卡片，说明规则来自 StatisticsService。
+L|第三步　投喂点位（列表）：点一行选中，右侧详情联动，说明列表与详情是两个 LISTBOX。
+L|第四步　投喂点位（地图）：点「切文字版」进入地图视图，鼠标悬浮 7 号圆圈弹出信息卡，讲「编号圆圈 + 悬停卡片」的设计。
+L|第五步　去投喂：选一个点位投 50 克，库存立刻下降、流水加一条；随后关闭程序重新打开，数据仍在，现场证明持久化。
+L|第六步　投喂记录：删除一条流水，再点「恢复」找回，说明恢复栈与即时落盘。
+L|第七步　提醒中心：指出库存告急、超期未投喂、高风险三类提醒，说明规则与界面解耦。
+L|第八步　关于页收尾：一句话总结数据规模与技术说明。
+PB|
+H1|六、常见提问与标准答法
+TR|问题|答法
+TR|为什么抽 Entity 基类？|三个实体都有编号和「存/读」需求，抽出来以后 CSV 读写只有一份代码；新增实体只要实现四个虚函数。
+TR|多态具体用在哪一行？|CsvStore::save() 里的 e->toFields()：调用点看到的是 Entity，实际执行的是 Cat::toFields。
+TR|Repository<T> 为什么用模板不用继承？|仓储行为与具体类型无关，模板零成本、不必为每种实体复制代码。基类负责多态，模板负责泛型，各司其职。
+TR|界面和业务怎么解耦？|界面只调 AppController 的公开方法，不碰文件流、不写库存公式；业务异常统一 catch AppException。
+TR|数据存在哪，怎么保证不丢？|data 目录下三个 CSV，写入 UTF-8 BOM 便于 Excel 查看；每次增删改后立即 save()。
+TR|越界和非法输入怎么处理？|Repository::get() 找不到抛 OutOfRangeException；FeedingPoint::feed() 校验克数大于 0 且不超过库存；字段解析失败抛 InvalidInputException。
+TR|main 为什么这么短？|入口只做进程级初始化与生命周期管理，业务在控制器、界面在 MainWindow，符合单一职责。
+TR|两个人怎么分工？|按层切：一人负责实体、仓储、持久化，一人负责界面与交互，合并点在 AppController 的接口。
+PB|
+H1|七、一句话小抄
+L|三类实体继承 Entity，共享序列化协议，所以 CSV 读写只有一份代码。
+L|main 只有 65 行，只做初始化、加载、建窗、消息循环，没有业务判断。
+L|界面是真正的 Win32 控件：按钮、列表、输入框、下拉框、状态栏，页面内容用 GDI 双缓冲自绘。
+L|一次投喂横跨三层：AppController 编排、FeedingPoint 扣库存、FeedingRecord 记流水。
+L|错误统一从 AppException 派生，界面一个 catch 就全部兜住，程序不崩。
+PB|
+H1|附：关键界面截图
+P|以下截图均在高 DPI（系统缩放 150%）环境下的实际运行画面。
+I|obj_tmp\docshot\2_dashboard.png|图 1　仪表盘：统计卡片、库存告急与最近流水|15.5
+I|obj_tmp\docshot\4_map.png|图 2　地图视图：编号圆圈标注点位，悬停弹出信息卡|15.5
+I|obj_tmp\docshot\6_records.png|图 3　投喂记录：流水列表、清空与恢复|15.5
