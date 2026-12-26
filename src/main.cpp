@@ -7,6 +7,9 @@
 #include <windows.h>
 #include <iostream>
 
+// 启用 ComCtl32 v6：输入框子类化（SetWindowSubclass）自绘占位提示需要它
+#pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     // 自动切换工作目录到 exe 所在目录的上级（exe 在 bin\，数据在项目根的 data\）
     // 解决双击 bin\StrayCatFeeding.exe 时找不到 data/图片/ 的问题

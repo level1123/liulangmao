@@ -209,7 +209,7 @@ void AppController::seedDemoData() {
     int id7 = points_.add(p7);
     int id8 = points_.add(p8);
 
-    // ---- 15 条投喂记录 ----
+    // ---- 30 条投喂记录 ----
     records_.add(make_shared<FeedingRecord>(0, id1, "3号宿舍楼下",
         "林小满", 150, today + " 08:12", "橘胖", "食欲良好"));
     records_.add(make_shared<FeedingRecord>(0, id2, "图书馆侧门",
@@ -240,4 +240,34 @@ void AppController::seedDemoData() {
         "陈安乐", 100, "2026-12-22 12:00", "三花", "常规投喂"));
     records_.add(make_shared<FeedingRecord>(0, id6, "二教走廊",
         "林小满", 150, "2026-12-21 12:00", "狸花", "常规投喂"));
+    records_.add(make_shared<FeedingRecord>(0, id2, "图书馆侧门",
+        "周子昂", 75, today + " 12:20", "墨墨", "中午巡点"));
+    records_.add(make_shared<FeedingRecord>(0, id5, "女生宿舍区",
+        "陈安乐", 90, today + " 12:05", "小白", "伤口已结痂"));
+    records_.add(make_shared<FeedingRecord>(0, id6, "二教走廊",
+        "林小满", 150, "2026-12-25 12:10", "狸花", "狸花愿意靠近了"));
+    records_.add(make_shared<FeedingRecord>(0, id4, "一教楼前",
+        "周子昂", 190, "2026-12-25 07:40", "大橘", "大橘守着饭盆"));
+    records_.add(make_shared<FeedingRecord>(0, id8, "图书馆后门",
+        "周子昂", 95, "2026-12-23 18:20", "小虎", "顺路巡点"));
+    records_.add(make_shared<FeedingRecord>(0, id1, "3号宿舍楼下",
+        "林小满", 160, "2026-12-23 19:10", "橘胖", "加了营养膏"));
+    records_.add(make_shared<FeedingRecord>(0, id7, "操场看台",
+        "陈安乐", 55, "2026-12-22 17:30", "咪咪", "咳嗽减轻"));
+    records_.add(make_shared<FeedingRecord>(0, id5, "女生宿舍区",
+        "陈安乐", 85, "2026-12-22 18:10", "小白", "常规投喂"));
+    records_.add(make_shared<FeedingRecord>(0, id2, "图书馆侧门",
+        "周子昂", 70, "2026-12-21 19:05", "墨墨", "雨天巡点"));
+    records_.add(make_shared<FeedingRecord>(0, id6, "二教走廊",
+        "林小满", 140, "2026-12-20 12:15", "狸花", "常规投喂"));
+    records_.add(make_shared<FeedingRecord>(0, id1, "3号宿舍楼下",
+        "林小满", 150, "2026-12-20 08:10", "橘胖", "常规投喂"));
+    records_.add(make_shared<FeedingRecord>(0, id4, "一教楼前",
+        "周子昂", 180, "2026-12-19 07:45", "大橘", "常规投喂"));
+    records_.add(make_shared<FeedingRecord>(0, id8, "图书馆后门",
+        "周子昂", 90, "2026-12-19 18:25", "小虎", "常规投喂"));
+    records_.add(make_shared<FeedingRecord>(0, id7, "操场看台",
+        "陈安乐", 60, "2026-12-18 17:15", "咪咪", "精神不错"));
+    records_.add(make_shared<FeedingRecord>(0, id5, "女生宿舍区",
+        "陈安乐", 80, "2026-12-17 18:20", "小白", "常规投喂"));
 }
