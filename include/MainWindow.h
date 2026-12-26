@@ -153,15 +153,19 @@ private:
     void drawImage(HDC hdc, const std::wstring& path, RECT rc, int alpha = 255);
     void drawImageByIdx(HDC hdc, int idx, RECT rc);  // 按缓存索引绘制
 
-    std::vector<Gdiplus::Bitmap*> catPhotos_;   // 猫咪照片缓存
-    Gdiplus::Bitmap* bowlImg_ = nullptr;        // 猫碗图
-    Gdiplus::Bitmap* pawImg_  = nullptr;        // 装饰元素（卡通猫）
-    Gdiplus::Bitmap* campusMap_ = nullptr;      // 校园地图
-    Gdiplus::Bitmap* catButtonStrip_ = nullptr; // 卡通长条猫（按钮图案）
+    std::vector<Gdiplus::Bitmap*> catPhotos_;   // 猫咪照片缓存（13张）
+    std::vector<Gdiplus::Bitmap*> bowlImgs_;     // 猫碗图（4张）
+    std::vector<Gdiplus::Bitmap*> decoImgs_;     // 装饰元素（14张卡通/图案）
+    std::vector<Gdiplus::Bitmap*> btnImgs_;     // 按钮图案（7张）
+    Gdiplus::Bitmap* campusMap_ = nullptr;      // 校园地图（主）
+    Gdiplus::Bitmap* campusMap2_ = nullptr;     // 第二张地图
     bool imagesLoaded_ = false;
 
     // 点位页视图切换：true=地图版，false=文字版（默认）
     bool pointsMapView_ = false;
+
+    // 绘制图片辅助：等比缩放到 RECT
+    void drawBitmapScaled(HDC hdc, Gdiplus::Bitmap* bmp, RECT rc);
 };
 
 #endif // MAIN_WINDOW_H

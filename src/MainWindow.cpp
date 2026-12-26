@@ -252,7 +252,7 @@ void MainWindow::buildUI() {
     // 操作按钮（底部工具栏，不再悬浮遮挡）
     const wchar_t* actLabels[ACT_COUNT] = {
         L"+ 新增", L"✎ 编辑", L"✕ 删除",
-        L"🍚 去投喂", L"↻ 刷新", L"ℹ 关于"
+        L"🍚 去投喂", L"🗺 切地图版", L"ℹ 关于"
     };
     for (int i = 0; i < ACT_COUNT; ++i) {
         actionBtns_[i] = CreateWindowExW(0, L"BUTTON", actLabels[i],
@@ -345,14 +345,14 @@ void MainWindow::switchPage(Page p) {
     ShowWindow(detailBox_, (p == PAGE_POINTS) ? SW_SHOW : SW_HIDE);
 
     // 不同页面显示不同操作按钮
-    // 0:新增 1:编辑 2:删除 3:去投喂 4:刷新 5:关于
-    bool visible[ACT_COUNT] = { false,false,false,false,true,false };
+    // 0:新增 1:编辑 2:删除 3:去投喂 4:切地图版 5:关于
+    bool visible[ACT_COUNT] = { false,false,false,false,false,false };
     switch (p) {
-        case PAGE_DASHBOARD:                                break;
-        case PAGE_POINTS:    visible[0]=visible[1]=visible[2]=visible[3]=true; break;
+        case PAGE_DASHBOARD:    visible[5]=true;                                break;
+        case PAGE_POINTS:    visible[0]=visible[1]=visible[2]=visible[3]=visible[4]=true; break;
         case PAGE_CATS:     visible[0]=visible[1]=visible[2]=true;            break;
         case PAGE_RECORDS:  visible[2]=true;                                 break;
-        case PAGE_ALERTS:                                                   break;
+        case PAGE_ALERTS:    visible[5]=true;                                break;
         case PAGE_ABOUT:    visible[5]=true;                                break;
     }
     for (int i = 0; i < ACT_COUNT; ++i)
@@ -509,96 +509,113 @@ void MainWindow::drawPageContent(HDC hdc, RECT rc) {
     }
 }
 
-// 仪表盘：6 张统计卡片（2 行 × 3 列）+ 底部提醒横幅
+// 仪表盘：学参考图布局（左侧大数字卡 + 右侧照片 + 底部提醒）
 void MainWindow::drawDashboard(HDC hdc, RECT rc) {
     auto st = app_.statistics();
     string today = AppController::todayString();
-
-    // 卡片数据：(主数值, 标签, 强调色)
-    struct Card { wstring value; wstring label; COLORREF color; };
-    Card cards[6] = {
-        { to_wstring(st.totalCats()),      L"在册猫咪（只）",  clrAccent },
-        { to_wstring(st.sterilizedCats()), L"已绝育（只）",    clrGreen },
-        { to_wstring(st.totalPoints()),    L"投喂点位（个）",  clrGold },
-        { to_wstring(st.lowStockPoints()), L"需补粮（个）",    clrWarn },
-        { to_wstring(st.totalGrams()),     L"累计投喂（克）",  clrAccentDk },
-        { to_wstring(st.totalRecords()),  L"累计次数（次）",  clrGreen },
-    };
-
     int contentX = sidebarW_;
     int contentY = titleBarH_;
     int contentW = rc.right - contentX;
     int contentH = rc.bottom - contentY - toolBarH_ - statusBarH_;
 
-    // 卡片尺寸：3 列 × 2 行
-    int cardW = (contentW - margin_ * 4) / 3;
-    int cardH = (contentH - margin_ * 3 - 130) / 2;
-    if (cardH < 100) cardH = 100;
+    // 左侧大主卡（欢迎卡 + 大数字）
+    RECT mainCard;
+    mainCard.left = contentX + margin_;
+    mainCard.top  = contentY + margin_;
+    mainCard.right = contentX + (contentW - margin_ * 3) * 2 / 3;
+    mainCard.bottom = contentY + contentH * 2 / 5;
+    drawRoundRect(hdc, mainCard, clrCardBg, clrGold, 16);
+    // 左侧卡通猫装饰
+    if (!decoImgs_.empty() && decoImgs_[1]) {
+        RECT dRc; dRc.left = mainCard.left + 15; dRc.top = mainCard.top + 15;
+        dRc.right = dRc.left + 90; dRc.bottom = dRc.top + 90;
+        drawBitmapScaled(hdc, decoImgs_[1], dRc);
+    }
+    // 欢迎文字
+    RECT wr; wr.left = mainCard.left + 120; wr.top = mainCard.top + 20;
+    wr.right = mainCard.right - 20; wr.bottom = mainCard.top + 50;
+    drawText(hdc, wr, L"🐾 喵星救助站 · 实时概览", clrText, 20, true, DT_LEFT | DT_VCENTER);
+    // 大数字：累计投喂
+    RECT big; big.left = mainCard.left + 120; big.top = mainCard.top + 55;
+    big.right = mainCard.right - 20; big.bottom = mainCard.top + 130;
+    wstring bigNum = to_wstring(st.totalGrams()) + L" 克";
+    drawText(hdc, big, bigNum, clrAccentDk, 48, true, DT_LEFT | DT_VCENTER);
+    RECT sub; sub.left = mainCard.left + 120; sub.top = mainCard.top + 135;
+    sub.right = mainCard.right - 20; sub.bottom = mainCard.top + 160;
+    drawText(hdc, sub, L"累计投喂猫粮总量 · " + to_wstring(st.totalRecords()) + L" 次爱心打卡",
+             clrTextLt, 13, false, DT_LEFT | DT_VCENTER);
 
-    for (int i = 0; i < 6; ++i) {
-        int col = i % 3, row = i / 3;
-        RECT cr;
-        cr.left   = contentX + margin_ + col * (cardW + margin_);
-        cr.top    = contentY + margin_ + row * (cardH + margin_);
-        cr.right  = cr.left + cardW;
-        cr.bottom = cr.top + cardH;
-
-        // 卡片背景：白卡 + 顶部色条
-        drawRoundRect(hdc, cr, clrCard, RGB(0xEE, 0xDD, 0xCC), 12);
-        // 顶部色条
-        RECT bar = cr; bar.bottom = bar.top + 6;
-        HBRUSH bb = CreateSolidBrush(cards[i].color);
-        FillRect(hdc, &bar, bb);
-        DeleteObject(bb);
-
-        // 数值（大号）
-        RECT vr = cr; vr.top += 25; vr.bottom -= 40;
-        drawText(hdc, vr, cards[i].value, clrText, 36, true,
-                 DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-
-        // 标签
-        RECT lr = cr; lr.top = lr.bottom - 35; lr.bottom -= 8;
-        drawText(hdc, lr, cards[i].label, clrTextLt, 14, false,
-                 DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    // 右侧 4 张小卡（2×2）
+    struct { wstring val; const wchar_t* label; COLORREF clr; } mini[4] = {
+        { to_wstring(st.totalCats()),      L"在册猫咪",   clrAccent },
+        { to_wstring(st.sterilizedCats()), L"已绝育",     clrGreen },
+        { to_wstring(st.totalPoints()),   L"投喂点位",   clrGold },
+        { to_wstring(st.lowStockPoints()),L"需补粮",     clrWarn },
+    };
+    int miniW = (contentW - margin_ * 3) / 3;
+    int miniH = (mainCard.bottom - mainCard.top - margin_) / 2;
+    for (int i = 0; i < 4; ++i) {
+        int col = i % 2, row = i / 2;
+        RECT mc;
+        mc.left   = mainCard.right + margin_ + col * (miniW + margin_);
+        mc.top    = mainCard.top + row * (miniH + margin_);
+        mc.right  = mc.left + miniW;
+        mc.bottom = mc.top + miniH;
+        drawRoundRect(hdc, mc, clrCard, RGB(0xEE, 0xDD, 0xCC), 12);
+        RECT vr; vr = mc; vr.top += 10; vr.bottom -= 30;
+        drawText(hdc, vr, mini[i].val, mini[i].clr, 28, true, DT_CENTER | DT_VCENTER);
+        RECT lr; lr = mc; lr.top = lr.bottom - 28; lr.bottom -= 6;
+        drawText(hdc, lr, mini[i].label, clrTextLt, 12, false, DT_CENTER | DT_VCENTER);
     }
 
-    // 底部提醒横幅
+    // 中部：猫咪照片轮播（3张）
+    int photoY = mainCard.bottom + margin_;
+    int photoH = contentY + contentH - photoY - 180;
+    if (photoH < 100) photoH = 100;
+    int photoW = (contentW - margin_ * 4) / 3;
+    for (int i = 0; i < 3; ++i) {
+        RECT pr;
+        pr.left   = contentX + margin_ + i * (photoW + margin_);
+        pr.top    = photoY;
+        pr.right  = pr.left + photoW;
+        pr.bottom = photoY + photoH;
+        drawRoundRect(hdc, pr, clrCard, clrGold, 12);
+        if (i < (int)catPhotos_.size() && catPhotos_[i]) {
+            RECT imgRc = pr; imgRc.left += 5; imgRc.top += 5;
+            imgRc.right -= 5; imgRc.bottom -= 30;
+            drawBitmapScaled(hdc, catPhotos_[i], imgRc);
+        }
+        // 照片标签
+        if (i < (int)app_.cats().all().size()) {
+            RECT lr; lr = pr; lr.top = pr.bottom - 28; lr.bottom -= 4;
+            wstring name = widen(app_.cats().all()[i]->name());
+            drawText(hdc, lr, L"📷 " + name, clrText, 12, true, DT_CENTER | DT_VCENTER);
+        }
+    }
+
+    // 底部提醒横幅 + 碗图装饰
     RECT banner;
     banner.left   = contentX + margin_;
-    banner.top    = contentY + margin_ * 2 + cardH * 2 + margin_;
-    banner.right  = rc.right - margin_ - 100;   // 留出右侧碗图位置
+    banner.top    = photoY + photoH + margin_;
+    banner.right  = rc.right - margin_ - 110;
     banner.bottom = rc.bottom - toolBarH_ - statusBarH_ - margin_;
     if (banner.bottom > banner.top + 30) {
         drawRoundRect(hdc, banner, clrCardBg, clrGold, 12);
-        // 爱心图标
-        drawHeart(hdc, banner.left + 30, banner.top + 25, 22, clrAccent);
-        // 提醒文字
-        RECT tr = banner; tr.left += 55; tr.top += 10; tr.right -= 20;
+        drawHeart(hdc, banner.left + 25, banner.top + 22, 20, clrAccent);
+        RECT tr = banner; tr.left += 50; tr.top += 8; tr.right -= 20;
         auto notes = app_.notifications().generate(today);
         wstring all;
-        for (size_t i = 0; i < notes.size() && i < 3; ++i) {
+        for (size_t i = 0; i < notes.size() && i < 3; ++i)
             all += L"· " + widen(notes[i]) + L"\n";
-        }
-        drawText(hdc, tr, all, clrText, 14, false, DT_LEFT | DT_TOP | DT_WORDBREAK);
+        drawText(hdc, tr, all, clrText, 13, false, DT_LEFT | DT_TOP | DT_WORDBREAK);
     }
-
-    // 右下角碗图装饰（半透明感）
-    if (bowlImg_) {
+    // 碗图装饰
+    if (!bowlImgs_.empty() && bowlImgs_[1]) {
         RECT bowlRc;
-        bowlRc.left   = rc.right - 110;
-        bowlRc.top    = banner.top - 20;
-        bowlRc.right  = rc.right - margin_;
-        bowlRc.bottom = banner.bottom;
-        Graphics g(hdc);
-        g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-        int bw = bowlImg_->GetWidth();
-        int bh = bowlImg_->GetHeight();
-        double scale = min((double)(bowlRc.right - bowlRc.left) / bw,
-                           (double)(bowlRc.bottom - bowlRc.top) / bh);
-        int dw = (int)(bw * scale);
-        int dh = (int)(bh * scale);
-        g.DrawImage(bowlImg_, bowlRc.left + ((bowlRc.right - bowlRc.left) - dw) / 2,
-                    bowlRc.top + ((bowlRc.bottom - bowlRc.top) - dh) / 2, dw, dh);
+        bowlRc.left = rc.right - 110; bowlRc.top = banner.top;
+        bowlRc.right = rc.right - margin_; bowlRc.bottom = banner.bottom;
+        drawRoundRect(hdc, bowlRc, clrCard, clrGold, 10);
+        drawBitmapScaled(hdc, bowlImgs_[1], bowlRc);
     }
 }
 
@@ -610,8 +627,7 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
     int contentH = rc.bottom - contentY - toolBarH_ - statusBarH_;
 
     if (pointsMapView_) {
-        // ===== 地图版 =====
-        // 地图背景
+        // ===== 地图版：全屏地图 + 点位标记 =====
         RECT mapRc;
         mapRc.left   = contentX + margin_;
         mapRc.top    = contentY + margin_;
@@ -619,53 +635,59 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
         mapRc.bottom = contentY + contentH - 50;
         drawRoundRect(hdc, mapRc, clrCard, clrGold, 12);
         if (campusMap_) {
-            Graphics g(hdc);
-            g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-            // 等比缩放地图到 mapRc
             int mw = campusMap_->GetWidth();
             int mh = campusMap_->GetHeight();
             double scale = min((double)(mapRc.right - mapRc.left) / mw,
                                (double)(mapRc.bottom - mapRc.top) / mh);
-            int dw = (int)(mw * scale);
-            int dh = (int)(mh * scale);
+            int dw = (int)(mw * scale), dh = (int)(mh * scale);
             int dx = mapRc.left + ((mapRc.right - mapRc.left) - dw) / 2;
             int dy = mapRc.top + ((mapRc.bottom - mapRc.top) - dh) / 2;
-            g.DrawImage(campusMap_, dx, dy, dw, dh);
+            drawBitmapScaled(hdc, campusMap_, mapRc);
 
-            // 在地图上标记 8 个点位（按点位 id 分布在地图不同位置）
+            // 8 个点位标记
             auto& pts = app_.points().all();
-            // 预设 8 个标记位置（相对地图的百分比坐标，对应校园地图各区域）
             double relX[8] = { 0.30, 0.62, 0.40, 0.25, 0.55, 0.70, 0.80, 0.65 };
             double relY[8] = { 0.55, 0.30, 0.75, 0.85, 0.50, 0.40, 0.25, 0.60 };
             for (size_t i = 0; i < pts.size() && i < 8; ++i) {
                 int px = dx + (int)(mw * relX[i] * scale);
                 int py = dy + (int)(mh * relY[i] * scale);
-                // 画红色圆形标记
                 HBRUSH mk = CreateSolidBrush(clrWarn);
                 HPEN pen = CreatePen(PS_SOLID, 2, RGB(0xFF, 0xFF, 0xFF));
-                SelectObject(hdc, mk);
-                SelectObject(hdc, pen);
-                Ellipse(hdc, px - 10, py - 10, px + 10, py + 10);
-                DeleteObject(mk);
-                DeleteObject(pen);
-                // 点位名
+                SelectObject(hdc, mk); SelectObject(hdc, pen);
+                Ellipse(hdc, px - 12, py - 12, px + 12, py + 12);
+                DeleteObject(mk); DeleteObject(pen);
                 wstring label = wstring(L"#") + to_wstring(pts[i]->id()) + L" " + widen(pts[i]->name());
-                RECT lr; lr.left = px + 12; lr.top = py - 12;
-                lr.right = px + 150; lr.bottom = py + 12;
+                RECT lr; lr.left = px + 15; lr.top = py - 12; lr.right = px + 160; lr.bottom = py + 12;
                 drawText(hdc, lr, label, RGB(0xFF, 0xFF, 0xFF), 11, true, DT_LEFT | DT_VCENTER);
             }
         }
-        // 底部提示
         RECT tr; tr.left = contentX + margin_; tr.top = contentY + contentH - 40;
         tr.right = rc.right - margin_; tr.bottom = contentY + contentH - 10;
-        drawText(hdc, tr, L"🗺 地图版：红点为投喂点位位置 · 点工具栏「↻ 刷新」切回文字版",
+        drawText(hdc, tr, L"🗺 地图版：红点为投喂点位 · 点工具栏「📍 切文字版」返回列表",
                  clrTextLt, 12, false, DT_CENTER | DT_VCENTER);
     } else {
-        // ===== 文字版（默认）=====
+        // ===== 文字版：左侧列表 + 右侧点位详情卡（带碗图）=====
         RECT tr; tr.left = contentX + margin_; tr.top = contentY + 5;
         tr.right = rc.right - margin_; tr.bottom = contentY + 30;
-        drawText(hdc, tr, L"⇦ 从下方列表选择点位，双击或点「🍚 去投喂」快速打卡 · 点工具栏「↻ 刷新」切换地图版",
+        drawText(hdc, tr, L"⇦ 选择左侧点位查看详情 · 点工具栏「🗺 切地图版」在校园地图上标记",
                  clrTextLt, 13, false, DT_LEFT | DT_VCENTER);
+
+        // 右侧装饰：碗图
+        if (!bowlImgs_.empty() && bowlImgs_[0]) {
+            RECT bowlRc;
+            bowlRc.left = rc.right - 130; bowlRc.top = contentY + 40;
+            bowlRc.right = rc.right - margin_; bowlRc.bottom = contentY + 160;
+            drawRoundRect(hdc, bowlRc, clrCardBg, clrGold, 10);
+            drawBitmapScaled(hdc, bowlImgs_[0], bowlRc);
+        }
+        // 右侧装饰：卡通猫
+        if (!decoImgs_.empty() && decoImgs_[0]) {
+            RECT decoRc;
+            decoRc.left = rc.right - 130; decoRc.top = contentY + 170;
+            decoRc.right = rc.right - margin_; decoRc.bottom = contentY + 290;
+            drawRoundRect(hdc, decoRc, clrCardBg, clrGold, 10);
+            drawBitmapScaled(hdc, decoImgs_[0], decoRc);
+        }
     }
 }
 
@@ -773,28 +795,15 @@ void MainWindow::drawAboutPage(HDC hdc, RECT rc) {
     drawRoundRect(hdc, hero, clrCardBg, clrGold, 16);
 
     // 左侧：碗图 + 卡通猫装饰
-    if (bowlImg_) {
+    if (!bowlImgs_.empty() && bowlImgs_[0]) {
         RECT bowlRc; bowlRc.left = hero.left + 20; bowlRc.top = hero.top + 60;
         bowlRc.right = bowlRc.left + 100; bowlRc.bottom = hero.bottom - 20;
-        Graphics g(hdc);
-        g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-        int bw = bowlImg_->GetWidth(); int bh = bowlImg_->GetHeight();
-        double scale = min((double)(bowlRc.right - bowlRc.left) / bw,
-                           (double)(bowlRc.bottom - bowlRc.top) / bh);
-        int dw = (int)(bw * scale); int dh = (int)(bh * scale);
-        g.DrawImage(bowlImg_, bowlRc.left + ((bowlRc.right - bowlRc.left) - dw) / 2,
-                    bowlRc.top + ((bowlRc.bottom - bowlRc.top) - dh) / 2, dw, dh);
+        drawBitmapScaled(hdc, bowlImgs_[0], bowlRc);
     }
-    if (pawImg_) {
+    if (!decoImgs_.empty() && decoImgs_[0]) {
         RECT pawRc; pawRc.left = hero.left + 130; pawRc.top = hero.top + 80;
         pawRc.right = pawRc.left + 80; pawRc.bottom = pawRc.top + 80;
-        Graphics g(hdc);
-        g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-        int pw = pawImg_->GetWidth(); int ph = pawImg_->GetHeight();
-        double scale = min((double)(pawRc.right - pawRc.left) / pw,
-                           (double)(pawRc.bottom - pawRc.top) / ph);
-        int dw = (int)(pw * scale); int dh = (int)(ph * scale);
-        g.DrawImage(pawImg_, pawRc.left, pawRc.top, dw, dh);
+        drawBitmapScaled(hdc, decoImgs_[0], pawRc);
     }
 
     // 标题
@@ -870,12 +879,14 @@ void MainWindow::onActionClicked(int actId) {
         case ID_ACT_DELETE: onDelete();   break;
         case ID_ACT_FEED:   onFeed();     break;
         case ID_ACT_REFRESH:
-            // 点位页：切换文字版/地图版；其他页面：刷新列表
+            // 点位页：专门切换文字版/地图版
             if (currentPage_ == PAGE_POINTS) {
                 pointsMapView_ = !pointsMapView_;
-                // 地图版隐藏列表框，文字版显示
                 ShowWindow(listBox_, pointsMapView_ ? SW_HIDE : SW_SHOW);
-                setStatus(pointsMapView_ ? L"🗺 地图视图已开启" : L"📋 文字视图已开启");
+                ShowWindow(detailBox_, pointsMapView_ ? SW_HIDE : SW_SHOW);
+                // 切换按钮文字
+                SetWindowTextW(actionBtns_[4], pointsMapView_ ? L"📍 切文字版" : L"🗺 切地图版");
+                setStatus(pointsMapView_ ? L"🗺 地图视图：红点为投喂点位" : L"📋 文字视图：选择点位查看详情");
             }
             refreshPage();
             break;
@@ -1257,42 +1268,65 @@ int MainWindow::messageLoop() {
 bool MainWindow::loadImages() {
     if (imagesLoaded_) return true;
 
-    wstring base = L"data/图片/小猫/";
-    // 8 张猫咪照片（对应 8 只猫）
-    vector<wstring> catFiles = {
-        L"huaban-3032465140.jpg",   // 橘胖（虎斑加白）
-        L"huaban-4369975109.jpg",   // 墨墨（纯黑）
-        L"huaban-5571918750.png",   // 三花
-        L"huaban-6652855640.jpg",   // 大橘
-        L"huaban-6941861002.jpg",   // 小白
-        L"huaban-7032976142.jpg",   // 狸花
-        L"huaban-7052091256.jpg",   // 咪咪
-        L"huaban-7258079228.png",   // 小虎
+    auto loadBmp = [](const wstring& path) -> Bitmap* {
+        Bitmap* b = new Bitmap(path.c_str());
+        if (b->GetLastStatus() != Ok) { delete b; return nullptr; }
+        return b;
     };
-    for (const auto& f : catFiles) {
-        Bitmap* b = new Bitmap((base + f).c_str());
-        if (b && b->GetLastStatus() == Ok) catPhotos_.push_back(b);
-        else { delete b; catPhotos_.push_back(nullptr); }
-    }
 
-    // 猫碗图
-    bowlImg_ = new Bitmap(L"data/图片/碗/huaban-1229404169.png");
-    if (bowlImg_->GetLastStatus() != Ok) { delete bowlImg_; bowlImg_ = nullptr; }
+    // 1. 猫咪照片（13张）
+    vector<wstring> catFiles = {
+        L"huaban-3032465140.jpg", L"huaban-4369975109.jpg", L"huaban-5571918750.png",
+        L"huaban-6652855640.jpg", L"huaban-6941861002.jpg", L"huaban-7032976142.jpg",
+        L"huaban-7052091256.jpg", L"huaban-7258079228.png", L"huaban-2814133296.png",
+        L"huaban-6273260097.png", L"huaban-6665716883.png", L"huaban-6902347354.png",
+        L"huaban-7036868982.jpg",
+    };
+    for (auto& f : catFiles) catPhotos_.push_back(loadBmp(L"data/图片/小猫/" + f));
 
-    // 装饰元素（卡通猫）
-    pawImg_ = new Bitmap(L"data/图片/图案元素/huaban-1951493097.png");
-    if (pawImg_->GetLastStatus() != Ok) { delete pawImg_; pawImg_ = nullptr; }
+    // 2. 猫碗图（4张）
+    vector<wstring> bowlFiles = {
+        L"huaban-1229404169.png", L"huaban-5663242029.png",
+        L"huaban-5940770184.png", L"huaban-6838582723.png",
+    };
+    for (auto& f : bowlFiles) bowlImgs_.push_back(loadBmp(L"data/图片/碗/" + f));
 
-    // 校园地图（杭州校区 2026）
-    campusMap_ = new Bitmap(L"data/图片/地图/74c6a9f56c3685d46bdee688f240956d.jpg");
-    if (campusMap_->GetLastStatus() != Ok) { delete campusMap_; campusMap_ = nullptr; }
+    // 3. 装饰元素（14张）
+    vector<wstring> decoFiles = {
+        L"huaban-1951493097.png", L"huaban-3806670276.png", L"huaban-4010484537.png",
+        L"huaban-5072351735.png", L"huaban-6336861127.png", L"huaban-6754590151.jpg",
+        L"huaban-6773621389.png", L"huaban-6823855906.png", L"huaban-6910153813.png",
+        L"huaban-6943912379.png", L"huaban-7082378608.jpg", L"huaban-7219233579.png",
+        L"huaban-7224498180.png", L"huaban-7296665735.jpg",
+    };
+    for (auto& f : decoFiles) decoImgs_.push_back(loadBmp(L"data/图片/图案元素/" + f));
 
-    // 卡通长条猫（按钮图案，作装饰条）
-    catButtonStrip_ = new Bitmap(L"data/图片/按钮图案/huaban-7252798931.png");
-    if (catButtonStrip_->GetLastStatus() != Ok) { delete catButtonStrip_; catButtonStrip_ = nullptr; }
+    // 4. 按钮图案（7张）
+    vector<wstring> btnFiles = {
+        L"huaban-3267579265.jpg", L"huaban-5434892435.png", L"huaban-6571698762.png",
+        L"huaban-6910648559.jpg", L"huaban-7229536552.jpg", L"huaban-7252798931.png",
+        L"huaban-7331788295.png",
+    };
+    for (auto& f : btnFiles) btnImgs_.push_back(loadBmp(L"data/图片/按钮图案/" + f));
+
+    // 5. 校园地图（2张）
+    campusMap_  = loadBmp(L"data/图片/地图/74c6a9f56c3685d46bdee688f240956d.jpg");
+    campusMap2_ = loadBmp(L"data/图片/地图/b3f396f44f832ccfca8c7a7e58c4e4a2.jpg");
 
     imagesLoaded_ = true;
     return true;
+}
+
+void MainWindow::drawBitmapScaled(HDC hdc, Bitmap* bmp, RECT rc) {
+    if (!bmp) return;
+    Gdiplus::Graphics g(hdc);
+    g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+    int bw = bmp->GetWidth(), bh = bmp->GetHeight();
+    if (bw <= 0 || bh <= 0) return;
+    double scale = min((double)(rc.right - rc.left) / bw, (double)(rc.bottom - rc.top) / bh);
+    int dw = (int)(bw * scale), dh = (int)(bh * scale);
+    g.DrawImage(bmp, rc.left + ((rc.right - rc.left) - dw) / 2,
+                    rc.top + ((rc.bottom - rc.top) - dh) / 2, dw, dh);
 }
 
 void MainWindow::drawImage(HDC hdc, const wstring& path, RECT rc, int alpha) {
