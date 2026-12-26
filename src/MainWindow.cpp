@@ -780,7 +780,7 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
             drawText(hdc, er, L"还没有投喂点位，点下方「+ 新增」把爱心坐标加进来吧～",
                      clrTextLt, 14, false, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         } else if (totalPts > rows) {
-            RECT fr{ lp.left + 24, lp.bottom - 32, lp.right - 24, lp.bottom - 10 };
+            RECT fr{ lp.left + 24, lp.bottom - 30, lp.right - 24, lp.bottom - 8 };
             drawText(hdc, fr, L"第 " + to_wstring(ptScroll_ + 1) + L" - " + to_wstring(ptScroll_ + shown) +
                      L" 个 / 共 " + to_wstring(totalPts) + L" 个 · 鼠标滚轮翻页",
                      clrTextLt, 12, false, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -869,16 +869,16 @@ RECT MainWindow::pointRowRect(const RECT& rc, int shownIdx) const {
     RECT r;
     r.left  = left + 16;
     r.right = left + leftW - 16;
-    r.top   = rowsTop + shownIdx * 58;
-    r.bottom = r.top + 58;
+    r.top   = rowsTop + shownIdx * 56;
+    r.bottom = r.top + 56;
     return r;
 }
 
 int MainWindow::pointsRowsPerPage(const RECT& rc) const {
     int rowsTop = titleBarH_ + 8 + 88 + 16 + 86;
-    int rowsBottom = rc.bottom - toolBarH_ - statusBarH_ - 6 - 40;
+    int rowsBottom = rc.bottom - toolBarH_ - statusBarH_ - 6 - 30;
     int h = rowsBottom - rowsTop;
-    return h > 0 ? h / 58 : 0;
+    return h > 0 ? h / 56 : 0;
 }
 
 // 点位页：点击行选中
