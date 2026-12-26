@@ -148,6 +148,9 @@ private:
     void drawText(HDC hdc, const RECT& rc, const std::wstring& text,
                   COLORREF color, int fontSize, bool bold, UINT format);
 
+    // 全局装饰：在内容区角落画半透明猫爪印/卡通猫
+    void drawGlobalDecor(HDC hdc, RECT contentRc);
+
     // ---- 图片加载与绘制 ----
     bool loadImages();                              // 启动时加载所有图片
     void drawImage(HDC hdc, const std::wstring& path, RECT rc, int alpha = 255);

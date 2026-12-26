@@ -499,6 +499,8 @@ void MainWindow::drawHeart(HDC hdc, int x, int y, int size, COLORREF color) {
 // 各页面绘制
 // ------------------------------------------------------------
 void MainWindow::drawPageContent(HDC hdc, RECT rc) {
+    // 全局装饰：每个页面先画半透明猫爪印背景
+    drawGlobalDecor(hdc, rc);
     switch (currentPage_) {
         case PAGE_DASHBOARD: drawDashboard(hdc, rc);   break;
         case PAGE_POINTS:    drawPointsPage(hdc, rc);  break;
@@ -1326,7 +1328,56 @@ void MainWindow::drawBitmapScaled(HDC hdc, Bitmap* bmp, RECT rc) {
     double scale = min((double)(rc.right - rc.left) / bw, (double)(rc.bottom - rc.top) / bh);
     int dw = (int)(bw * scale), dh = (int)(bh * scale);
     g.DrawImage(bmp, rc.left + ((rc.right - rc.left) - dw) / 2,
-                    rc.top + ((rc.bottom - rc.top) - dh) / 2, dw, dh);
+                rc.top + ((rc.bottom - rc.top) - dh) / 2, dw, dh);
+}
+
+// 全局装饰：在内容区四角画半透明猫爪印散布图
+void MainWindow::drawGlobalDecor(HDC hdc, RECT contentRc) {
+    if (!imagesLoaded_) loadImages();
+    Gdiplus::Graphics g(hdc);
+    g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+    // 低透明度（约15%）
+    Gdiplus::ColorMatrix cm;
+    cm.m[0][0] = 1; cm.m[1][1] = 1; cm.m[2][2] = 1; cm.m[3][3] = 0.15f; cm.m[4][4] = 1;
+    Gdiplus::ImageAttributes attr;
+    attr.SetColorMatrix(&cm);
+
+    // 四角画猫爪印散布图（decoImgs_[1] = huaban-3806670276.png 粉色猫爪）
+    if (decoImgs_.size() > 1 && decoImgs_[1]) {
+        Bitmap* paw = decoImgs_[1];
+        int corner = 80;
+        float sw = (float)paw->GetWidth(), sh = (float)paw->GetHeight();
+        // 左上
+        RECT tl; tl.left = contentRc.left + 5; tl.top = contentRc.top + 5;
+        tl.right = tl.left + corner; tl.bottom = tl.top + corner;
+        g.DrawImage(paw, Gdiplus::Rect(tl.left, tl.top, tl.right - tl.left, tl.bottom - tl.top),
+                    0, 0, sw, sh, Gdiplus::UnitPixel, &attr);
+        // 右上
+        RECT tr; tr.right = contentRc.right - 5; tr.top = contentRc.top + 5;
+        tr.left = tr.right - corner; tr.bottom = tr.top + corner;
+        g.DrawImage(paw, Gdiplus::Rect(tr.left, tr.top, tr.right - tr.left, tr.bottom - tr.top),
+                    0, 0, sw, sh, Gdiplus::UnitPixel, &attr);
+        // 左下
+        RECT bl; bl.left = contentRc.left + 5; bl.bottom = contentRc.bottom - 5;
+        bl.right = bl.left + corner; bl.top = bl.bottom - corner;
+        g.DrawImage(paw, Gdiplus::Rect(bl.left, bl.top, bl.right - bl.left, bl.bottom - bl.top),
+                    0, 0, sw, sh, Gdiplus::UnitPixel, &attr);
+        // 右下
+        RECT br; br.right = contentRc.right - 5; br.bottom = contentRc.bottom - 5;
+        br.left = br.right - corner; br.top = br.bottom - corner;
+        g.DrawImage(paw, Gdiplus::Rect(br.left, br.top, br.right - br.left, br.bottom - br.top),
+                    0, 0, sw, sh, Gdiplus::UnitPixel, &attr);
+    }
+
+    // 右侧边缘画躺睡猫（decoImgs_[2] = 4只躺睡猫）低透明度
+    if (decoImgs_.size() > 2 && decoImgs_[2]) {
+        Bitmap* cat = decoImgs_[2];
+        RECT side; side.right = contentRc.right - 10; side.top = contentRc.top + 100;
+        side.left = side.right - 120; side.bottom = side.top + 120;
+        float cw = (float)cat->GetWidth(), ch = (float)cat->GetHeight();
+        g.DrawImage(cat, Gdiplus::Rect(side.left, side.top, side.right - side.left, side.bottom - side.top),
+                    0, 0, cw, ch, Gdiplus::UnitPixel, &attr);
+    }
 }
 
 void MainWindow::drawImage(HDC hdc, const wstring& path, RECT rc, int alpha) {
