@@ -199,6 +199,13 @@ void AppController::seedDemoData() {
         "冻干零食", 80, 300, 24, FeedingPoint::MEDIUM, "陈安乐", today);
     auto p8 = make_shared<FeedingPoint>(0, "图书馆后门", "后勤仓库旁",
         "成猫粮", 220, 800, 24, FeedingPoint::LOW, "周子昂", "2026-12-22");
+    // ---- 地图版新增的 3 个点位（点位列表 / 仪表盘 / 提醒中心同步生效）----
+    auto p9 = make_shared<FeedingPoint>(0, "东门草坪", "保安亭旁灌木丛下",
+        "成猫粮", 320, 800, 24, FeedingPoint::MEDIUM, "陈安乐", "2026-12-25");
+    auto p10 = make_shared<FeedingPoint>(0, "教工食堂旁", "空调外机下的纸箱窝",
+        "幼猫粮", 90, 400, 12, FeedingPoint::HIGH, "周子昂", "2026-12-21");
+    auto p11 = make_shared<FeedingPoint>(0, "南区快递站", "快递架后方角落",
+        "成猫粮", 540, 1000, 24, FeedingPoint::LOW, "林小满", today);
 
     int id1 = points_.add(p1);
     int id2 = points_.add(p2);
@@ -208,6 +215,9 @@ void AppController::seedDemoData() {
     int id6 = points_.add(p6);
     int id7 = points_.add(p7);
     int id8 = points_.add(p8);
+    int id9  = points_.add(p9);
+    int id10 = points_.add(p10);
+    int id11 = points_.add(p11);
 
     // ---- 30 条投喂记录 ----
     records_.add(make_shared<FeedingRecord>(0, id1, "3号宿舍楼下",
@@ -270,4 +280,24 @@ void AppController::seedDemoData() {
         "陈安乐", 60, "2026-12-18 17:15", "咪咪", "精神不错"));
     records_.add(make_shared<FeedingRecord>(0, id5, "女生宿舍区",
         "陈安乐", 80, "2026-12-17 18:20", "小白", "常规投喂"));
+
+    // ---- 新增 3 个点位的投喂记录 ----
+    records_.add(make_shared<FeedingRecord>(0, id9, "东门草坪",
+        "陈安乐", 120, today + " 07:50", "大橘", "草坪上晒太阳"));
+    records_.add(make_shared<FeedingRecord>(0, id10, "教工食堂旁",
+        "周子昂", 60, "2026-12-25 12:40", "墨墨", "两只幼猫在窝里"));
+    records_.add(make_shared<FeedingRecord>(0, id11, "南区快递站",
+        "林小满", 150, today + " 08:30", "小虎", "快递架后很安静"));
+    records_.add(make_shared<FeedingRecord>(0, id9, "东门草坪",
+        "陈安乐", 100, "2026-12-24 18:10", "大橘", "常规投喂"));
+    records_.add(make_shared<FeedingRecord>(0, id10, "教工食堂旁",
+        "周子昂", 50, "2026-12-23 12:20", "墨墨", "加了羊奶粉"));
+    records_.add(make_shared<FeedingRecord>(0, id11, "南区快递站",
+        "林小满", 140, "2026-12-23 18:40", "小虎", "顺路巡点"));
+    records_.add(make_shared<FeedingRecord>(0, id9, "东门草坪",
+        "陈安乐", 110, "2026-12-21 18:00", "大橘", "常规投喂"));
+    records_.add(make_shared<FeedingRecord>(0, id10, "教工食堂旁",
+        "周子昂", 40, "2026-12-21 12:30", "墨墨", "幼猫胃口好"));
+    records_.add(make_shared<FeedingRecord>(0, id11, "南区快递站",
+        "林小满", 130, "2026-12-20 18:30", "小虎", "常规投喂"));
 }

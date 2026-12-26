@@ -35,12 +35,13 @@ enum ActId {
     ID_ACT_FEED,
     ID_ACT_REFRESH,
     ID_ACT_ABOUT,
-    ID_ACT_DECOR          // 装饰编辑：进入后可在页面上拖拽摆放图案
+    ID_ACT_CLEAR,
+    ID_ACT_RESTORE
 };
 
 // 按钮数量（与上面的 ID 分离，避免 ID 段相互重叠）
 const int NAV_COUNT = 6;
-const int ACT_COUNT = 7;
+const int ACT_COUNT = 8;
 
 // 控件 ID
 enum CtlId {
@@ -155,35 +156,48 @@ private:
     void drawAlertsPage(HDC hdc, RECT rc);
     void drawAboutPage(HDC hdc, RECT rc);
 
-    // 装饰图案：抠好的图案元素，可在「装饰」模式下手动拖拽摆放
+    // 装饰图案：抠好的图案元素，位置与大小都按「相对页面的比例」存
+    // 窗口放大/全屏时等比跟着一起缩放，位置相对页面不变
     struct DecorItem {
-        int page  = 0;   // 所属页面（Page 枚举）
-        int asset = 0;   // 图案下标（decoCut_ 序号，从 0 开始）
-        int cx    = 0;   // 中心点 x（逻辑坐标：整窗客户区）
-        int cy    = 0;   // 中心点 y
-        int size  = 120; // 最长边（逻辑像素）
+        int   page  = 0;      // 所属页面（Page 枚举）
+        int   asset = 0;      // 图案下标（decoCut_ 序号，从 0 开始）
+        float fx    = 0.5f;   // 中心点 x / 客户区宽度
+        float fy    = 0.5f;   // 中心点 y / 客户区高度
+        float fs    = 0.18f;  // 最长边 / 客户区高度
     };
     void drawDeco(HDC hdc, int idx, int cx, int cy, int size, COLORREF tint, float alpha,
                   bool flat = false);
-    void drawPageDecos(HDC hdc, RECT rc);            // 画当前页所有装饰 + 编辑态浮层
+    void drawPageDecos(HDC hdc, RECT rc);            // 画当前页所有装饰
     RECT decorRect(const DecorItem& d) const;        // 装饰包围盒（逻辑坐标）
-    int  decorHitTest(int x, int y) const;           // 命中当前页装饰：返回下标，-1 无
-    int  decorPaletteHit(int x, int y) const;        // 编辑态色板命中：返回图案下标，-1 无
-    RECT decorPalettePanel(const RECT& rc) const;    // 编辑态色板面板
-    RECT decorPaletteThumb(const RECT& rc, int i) const;
-    void addDecor(int asset);                        // 在当前页中央加一个装饰并选中
-    void deleteDecor(int idx);
-    void loadDecors();                               // 从 data/装饰布局.csv 读取
-    void saveDecors();                               // 写回 data/装饰布局.csv
-    void setDecorEdit(bool on);                      // 进入/退出装饰编辑模式
+    void loadDecors();                               // 从 data/decor_layout.csv 读取
+    void saveDecors();                               // 写回 data/decor_layout.csv
     std::vector<DecorItem> decors_;
     bool decorLoaded_   = false;
-    bool decorEdit_     = false;
-    int  decorDragIdx_  = -1;
-    int  decorHoverIdx_ = -1;
-    int  decorPaletteHover_ = -1;
-    int  decorGrabDx_   = 0, decorGrabDy_ = 0;
     std::vector<Gdiplus::Bitmap*> decoCut_;          // deco_01..deco_08（透明底）
+
+    // ---- 提醒中心：提醒清单（共 10 条，一屏 5 条，滚轮下滑，点「完成」划掉该行）----
+    struct AlertRow {
+        std::wstring key;      // 原始文案，用于标记「已完成」
+        std::wstring title;    // 点位名 / 猫咪名
+        std::wstring body;     // 描述
+        std::wstring tag;      // 类型标签
+        COLORREF     tone = 0; // 标签配色
+    };
+    static const int ALERT_VISIBLE = 5;                    // 一屏显示 5 条
+    std::vector<AlertRow> buildAlertRows() const;          // 生成提醒（已过滤已完成的）
+    RECT alertPanelRect() const;                           // 左侧清单面板（绘制/命中共用）
+    RECT alertBtnRect(const RECT& panel, int slot) const;  // 第 slot 个可见行的「完成」按钮
+    int  alertBtnHit(int x, int y) const;                  // 命中的「完成」按钮所在行，-1 无
+    void completeAlert(int idx);                           // 标记完成并移除，下面的行自动上移
+    std::vector<std::wstring> alertDone_;                  // 已完成的提醒
+    int  alertScroll_ = 0;                                 // 清单滚轮偏移（行）
+    int  alertHover_  = -1;                                // 悬停的「完成」按钮所在行
+
+    // ---- 提醒中心：右侧救助小贴士（点按钮，下方提示框显示对应明细）----
+    int  tipFocus_ = -1;                                   // 选中的小贴士：0补粮 1巡点 2健康，-1 未选
+    RECT alertSideRect() const;                            // 右侧小贴士面板（绘制/命中共用）
+    RECT alertTipPillRect(const RECT& panel, int i) const; // 第 i 条小贴士的按钮
+    int  alertTipHit(int x, int y) const;                  // 命中的小贴士下标，-1 无
 
     // 页面标题栏文字
     const wchar_t* pageTitle(Page p) const;
@@ -215,11 +229,33 @@ private:
     int  catCardHeight(const RECT& rc) const;               // 猫咪卡片高度（按可视高度拉伸填满）
     int  pointCardHeight(const RECT& rc) const;             // 点位卡片高度（按可视高度拉伸填满）
     RECT contentRect() const;                              // 内容区矩形（扣掉标题栏/工具栏/状态栏），绘制与命中共用
-    bool mapMarkerPos(const RECT& rc, int idx, POINT& out) const;   // 地图版第 idx 个点位标记的中心坐标
+    bool mapMarkerPos(int slide, int idx, POINT& out) const;        // 第 slide 张地图上第 idx 个点位标记的中心坐标
+    int  mapCurSlide() const;                                       // 轮播当前停在的页（0/1）
+    int  mapHitMarker(int x, int y) const;                          // 命中的点位标记（返回点位 id，没有则 -1）
     void onPointsMapHover(int x, int y);                    // 地图版鼠标悬停：更新 hoverPid_
+
+    // ---- 地图轮播（两张地图左右滑动切换）----
+    RECT mapDeckRect() const;                 // 轮播可视区（一屏的范围）
+    RECT mapSlidePanel(int i) const;          // 第 i 屏的整块面板（已含滑动/动画位移）
+    RECT mapSlideImage(int i) const;          // 第 i 屏里地图图片的矩形（等比放大后居中）
+    int  mapCtrlHit(int x, int y) const;      // 轮播控件命中：0 上一张 1 下一张 2/3 圆点，-1 无
+    void mapGoToSlide(int i);                 // 滑到第 i 张（带缓动动画）
+    void mapAnimTick();                       // 动画帧：缓动逼近目标
+    float mapPos_ = 0.0f;                     // 当前轮播位置：0=第一张 1=第二张（可为小数，拖动中）
+    int   mapTarget_ = 0;                     // 缓动目标
+    bool  mapDragging_ = false;               // 是否正在按住拖动
+    int   mapDragStartX_ = 0;                 // 按下时的 x
+    float mapDragStartPos_ = 0.0f;            // 按下时的轮播位置
+    int   mapSlide_ = 0;                      // 当前停在第几张（0/1）
+    int   mapSelPid_ = -1;                    // 地图上点选的点位 id（点一下固定显示信息卡）
     void onAdd();
     void onEdit();
     void onDelete();
+    void onClearRecords();                    // 清空全部投喂流水
+    void onRestoreRecords();                  // 恢复刚刚删除/清空的投喂流水
+    // 投喂流水撤销快照：删除或清空之前先存一份，点「↺ 恢复」原样放回
+    std::vector<std::shared_ptr<FeedingRecord>> recUndo_;
+    void layoutActionButtons();               // 底部操作按钮排布（按页面调整）
     void onFeed();
     void onListDoubleClick();
     int  selectedId() const;
@@ -237,6 +273,8 @@ private:
     void drawGradRound(HDC hdc, RECT rc, COLORREF c1, COLORREF c2, int radius);
     // 半透明色块叠加（radius>0 时为圆角/圆形），用于制造光斑与层次
     void fillAlpha(HDC hdc, RECT rc, COLORREF color, BYTE alpha, int radius = 0);
+    // 侧边栏渐层取样：导航按钮铺底时与侧边栏面板无缝衔接
+    COLORREF sidebarColorAt(int y) const;
     void drawCatPaw(HDC hdc, int x, int y, int size, COLORREF color);
     void drawHeart(HDC hdc, int x, int y, int size, COLORREF color);
     void drawText(HDC hdc, const RECT& rc, const std::wstring& text,

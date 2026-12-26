@@ -288,7 +288,7 @@ void MainWindow::buildUI() {
     // 操作按钮（底部工具栏，不再悬浮遮挡）
     const wchar_t* actLabels[ACT_COUNT] = {
         L"+ 新增", L"✎ 编辑", L"✕ 删除",
-        L"🍚 去投喂", L"🗺 切地图版", L"ℹ 关于", L"🎨 装饰"
+        L"🍚 去投喂", L"🗺 切地图版", L"ℹ 关于", L"🧹 清空", L"↺ 恢复"
     };
     for (int i = 0; i < ACT_COUNT; ++i) {
         actionBtns_[i] = CreateWindowExW(0, L"BUTTON", actLabels[i],
@@ -362,19 +362,21 @@ void MainWindow::recalcLayout() {
     // 1) 侧边栏：整列深咖
     // 顶部 logo 区 60px，下面排列 6 个导航按钮
     for (int i = 0; i < NAV_COUNT; ++i) {
-        MoveWindow(navBtns_[i], px(10), py(80 + i * 56), px(sidebarW_ - 20), py(46), TRUE);
+        MoveWindow(navBtns_[i], px(22), py(88 + i * 54), px(sidebarW_ - 40), py(42), TRUE);
     }
 
     // 2) 底部状态栏
     MoveWindow(statusBar_, px(sidebarW_), py(H - statusBarH_), px(W - sidebarW_), py(statusBarH_), TRUE);
 
     // 3) 底部工具栏（在状态栏之上）
+    // 底部操作按钮：位置按当前页面统一排布（见 layoutActionButtons）
     int toolY = H - statusBarH_ - toolBarH_;
     for (int i = 0; i < ACT_COUNT; ++i) {
         MoveWindow(actionBtns_[i],
                    px(sidebarW_ + margin_ + i * 120),
                    py(toolY + 10), px(110), py(40), TRUE);
     }
+    layoutActionButtons();
 
     // 4) 主内容区（标题栏之下、工具栏之上）
     int contentX = sidebarW_;
@@ -418,6 +420,30 @@ void MainWindow::recalcLayout() {
 }
 
 // ------------------------------------------------------------
+// 底部操作按钮排布
+// 投喂流水页只保留「删除 / 清空」，从内容区左边缘开始并排；
+// 其余页面按按钮序号从左边依次排开
+// ------------------------------------------------------------
+void MainWindow::layoutActionButtons() {
+    if (!hwnd_) return;
+    RECT cr = clientRect();
+    int toolY = cr.bottom - statusBarH_ - toolBarH_;
+    if (currentPage_ == PAGE_RECORDS) {
+        MoveWindow(actionBtns_[ID_ACT_DELETE - ID_ACT_ADD],
+                   px(sidebarW_ + margin_), py(toolY + 10), px(110), py(40), TRUE);
+        MoveWindow(actionBtns_[ID_ACT_CLEAR - ID_ACT_ADD],
+                   px(sidebarW_ + margin_ + 120), py(toolY + 10), px(110), py(40), TRUE);
+        MoveWindow(actionBtns_[ID_ACT_RESTORE - ID_ACT_ADD],
+                   px(sidebarW_ + margin_ + 240), py(toolY + 10), px(110), py(40), TRUE);
+        return;
+    }
+    for (int i = 0; i < ACT_COUNT - 1; ++i) {
+        MoveWindow(actionBtns_[i], px(sidebarW_ + margin_ + i * 120),
+                   py(toolY + 10), px(110), py(40), TRUE);
+    }
+}
+
+// ------------------------------------------------------------
 // 页面切换
 // ------------------------------------------------------------
 void MainWindow::switchPage(Page p) {
@@ -433,18 +459,19 @@ void MainWindow::switchPage(Page p) {
     recDropHover_ = -1;
 
     // 不同页面显示不同操作按钮
-    // 0:新增 1:编辑 2:删除 3:去投喂 4:切地图版 5:关于 6:装饰（所有页面常显）
-    bool visible[ACT_COUNT] = { false,false,false,false,false,false,true };
+    // 0:新增 1:编辑 2:删除 3:去投喂 4:切地图版 5:关于
+    bool visible[ACT_COUNT] = { false,false,false,false,false,false,false,false };
     switch (p) {
         case PAGE_DASHBOARD:                                                     break;
         case PAGE_POINTS:    visible[0]=visible[1]=visible[2]=visible[3]=visible[4]=true; break;
         case PAGE_CATS:     visible[0]=visible[1]=visible[2]=true;            break;
-        case PAGE_RECORDS:  visible[2]=true;                                 break;
+        case PAGE_RECORDS:  visible[2]=visible[6]=visible[7]=true;           break;
         case PAGE_ALERTS:                                                        break;
         case PAGE_ABOUT:                                                        break;
     }
     for (int i = 0; i < ACT_COUNT; ++i)
         ShowWindow(actionBtns_[i], visible[i] ? SW_SHOW : SW_HIDE);
+    layoutActionButtons();
 
     // 导航按钮是 owner-draw 自绘的，切换页面后必须主动重绘，
     // 否则旧页面的高亮会残留（父窗口重绘不会覆盖子控件）
@@ -603,14 +630,33 @@ void MainWindow::fillAlpha(HDC hdc, RECT rc, COLORREF color, BYTE alpha, int rad
     DWORD* p = (DWORD*)bits;
     for (int i = 0; i < w * h; ++i) p[i] = px;
     HRGN rgn = CreateRoundRectRgn(rc.left, rc.top, rc.right + 1, rc.bottom + 1, radius * 2, radius * 2);
-    SelectClipRgn(hdc, rgn);
+    // 用 SaveDC/RestoreDC 恢复裁剪区：调用方可能已经设置了裁剪区（例如地图轮播）
+    int clipSave = SaveDC(hdc);
+    ExtSelectClipRgn(hdc, rgn, RGN_AND);
     BLENDFUNCTION bf{ AC_SRC_OVER, 0, alpha, 0 };
     AlphaBlend(hdc, rc.left, rc.top, w, h, mem, 0, 0, w, h, bf);
-    SelectClipRgn(hdc, nullptr);
+    RestoreDC(hdc, clipSave);
     DeleteObject(rgn);
     SelectObject(mem, ob);
     DeleteObject(bmp);
     DeleteDC(mem);
+}
+
+// 侧边栏渐变的两端色（面板与导航按钮共用，保证颜色一致）
+static const COLORREF kSideGradTop = RGB(0x54, 0x3E, 0x35);
+static const COLORREF kSideGradBot = RGB(0x41, 0x2E, 0x27);
+
+// 按逻辑 y 取样侧边栏渐层颜色
+COLORREF MainWindow::sidebarColorAt(int y) const {
+    int top = 8;
+    int bottom = clientRect().bottom - 8;
+    double t = (bottom > top) ? (double)(y - top) / (double)(bottom - top) : 0.0;
+    if (t < 0.0) t = 0.0;
+    if (t > 1.0) t = 1.0;
+    int r = GetRValue(kSideGradTop) + (int)((GetRValue(kSideGradBot) - GetRValue(kSideGradTop)) * t);
+    int g = GetGValue(kSideGradTop) + (int)((GetGValue(kSideGradBot) - GetGValue(kSideGradTop)) * t);
+    int b = GetBValue(kSideGradTop) + (int)((GetBValue(kSideGradBot) - GetBValue(kSideGradTop)) * t);
+    return RGB(r, g, b);
 }
 
 void MainWindow::drawText(HDC hdc, const RECT& rc, const wstring& text,
@@ -623,6 +669,9 @@ void MainWindow::drawText(HDC hdc, const RECT& rc, const wstring& text,
     HFONT old = (HFONT)SelectObject(hdc, hf);
     SetTextColor(hdc, color);
     SetBkMode(hdc, TRANSPARENT);
+    // GDI 只有在 DT_SINGLELINE 时才会真正做垂直居中，否则文字会贴到顶部
+    if ((format & DT_VCENTER) && !(format & (DT_SINGLELINE | DT_WORDBREAK)))
+        format |= DT_SINGLELINE;
     DrawTextW(hdc, text.c_str(), -1, (RECT*)&rc, format);
     SelectObject(hdc, old);
     DeleteObject(hf);
@@ -688,7 +737,7 @@ void MainWindow::drawPageContent(HDC hdc, RECT rc) {
 void MainWindow::drawDashboard(HDC hdc, RECT rc) {
     auto st = app_.statistics();
     string today = AppController::todayString();
-    auto notes = app_.notifications().generate(today);
+    auto notes = app_.notifications().generate(today, app_.cats());
     auto& recs = app_.records().all();
     auto& pts = app_.points().all();
 
@@ -797,8 +846,8 @@ void MainWindow::drawDashboard(HDC hdc, RECT rc) {
     fillAlpha(hdc, tp, RGB(0xFB, 0xE7, 0xDC), 225, 13);
     drawText(hdc, tp, L"今日 " + to_wstring(st.todayRecordCount(today)) + L" 次投喂",
              clrAccentDk, 11, true, DT_CENTER | DT_VCENTER);
-    int avR = 17;
-    int avCx = gA.left + 16 + avR, avCy = gA.top + 16 + avR;
+    int avR = 14;
+    int avCx = gA.left + 16 + avR, avCy = gA.top + 24;   // 圆点中心对齐「你好，志愿者」这一行
     drawBadgeIcon(hdc, avCx, avCy, avR, clrAccent, 3);
     RECT hi{ avCx + avR + 10, gA.top + 14, gA.right - 14, gA.top + 34 };
     drawText(hdc, hi, L"你好，志愿者 🐾", clrText, 14, true, DT_LEFT | DT_VCENTER);
@@ -811,11 +860,12 @@ void MainWindow::drawDashboard(HDC hdc, RECT rc) {
              false, DT_LEFT | DT_VCENTER);
     RECT b1{ gA.left + 16, gA.bottom - 44, gA.left + 148, gA.bottom - 12 };
     fillAlpha(hdc, b1, clrAccentDk, 235, 16);
-    drawText(hdc, b1, L"🐾 去投喂", RGB(0xFF, 0xFF, 0xFF), 12, true, DT_CENTER | DT_VCENTER);
+    // 按钮里只放中文：带 emoji 的混排会让整行行高变大，文字看起来偏上
+    drawText(hdc, b1, L"去投喂", RGB(0xFF, 0xFF, 0xFF), 12, true, DT_CENTER | DT_VCENTER);
     dashJumpRects_.push_back(b1); dashJumpPages_.push_back(PAGE_POINTS);
     RECT b2{ b1.right + 10, b1.top, b1.right + 126, b1.bottom };
     fillAlpha(hdc, b2, RGB(0xFF, 0xFF, 0xFF), 215, 16);
-    drawText(hdc, b2, L"📋 看流水", clrText, 12, false, DT_CENTER | DT_VCENTER);
+    drawText(hdc, b2, L"看流水", clrText, 12, false, DT_CENTER | DT_VCENTER);
     dashJumpRects_.push_back(b2); dashJumpPages_.push_back(PAGE_RECORDS);
 
     // ========== 卡 2：2x2 统计小卡 ==========
@@ -862,11 +912,20 @@ void MainWindow::drawDashboard(HDC hdc, RECT rc) {
     } else {
         for (int i = 0; i < 3 && i < (int)notes.size(); ++i) {
             int ry = gC.top + 40 + i * 30;
+            wstring msg = widen(notes[i]);
+            // 类型用左边的圆点表示，正文去掉开头的 emoji（含 BMP 符号），文字才能和圆点垂直对齐
+            COLORREF dotClr = clrWarn;
+            if (msg.find(L"💧") != wstring::npos) dotClr = clrGold;
+            else if (msg.find(L"🩺") != wstring::npos) dotClr = clrAccentDk;
+            size_t p0 = 0;
+            while (p0 < msg.size() && !(msg[p0] >= 0x4E00 && msg[p0] <= 0x9FFF)) ++p0;
+            if (p0 < msg.size()) msg = msg.substr(p0);
+
             RECT dr{ gC.left + 18, ry + 10, gC.left + 26, ry + 18 };
-            drawRoundRect(hdc, dr, clrWarn, clrWarn, 4);
+            drawRoundRect(hdc, dr, dotClr, dotClr, 4);
             RECT tr{ gC.left + 32, ry, gC.right - 14, ry + 28 };
-            drawText(hdc, tr, widen(notes[i]), clrTextLt, 11, false,
-                     DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+            drawText(hdc, tr, msg, clrTextLt, 11, false,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         }
     }
     RECT cm{ gC.right - 78, gC.bottom - 30, gC.right - 16, gC.bottom - 10 };
@@ -1069,17 +1128,18 @@ void MainWindow::drawDashboard(HDC hdc, RECT rc) {
     }
     for (int i = 0; i < vN; ++i) {
         int ry = gH.top + 40 + i * 44;
-        RECT rk{ gH.left + 16, ry + 4, gH.left + 40, ry + 28 };
-        fillAlpha(hdc, rk, i == 0 ? clrGold : clrCardBg, i == 0 ? 240 : 200, 12);
-        drawText(hdc, rk, to_wstring(i + 1), i == 0 ? RGB(0xFF, 0xFF, 0xFF) : clrText, 12, true,
-                 DT_CENTER | DT_VCENTER);
-        RECT nr{ gH.left + 48, ry, gH.right - 72, ry + 20 };
-        drawText(hdc, nr, vName[i], clrText, 12, true, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
-        RECT cr{ gH.right - 72, ry, gH.right - 16, ry + 20 };
-        drawText(hdc, cr, to_wstring(vCnt[i]) + L" 次", clrAccentDk, 11, true, DT_RIGHT | DT_VCENTER);
+        // 序号圆点和名字同一行、垂直居中；进度条整体下移，和圆点留出间距
+        RECT rk{ gH.left + 16, ry + 2, gH.left + 36, ry + 22 };
+        fillAlpha(hdc, rk, i == 0 ? clrGold : clrCardBg, i == 0 ? 240 : 200, 10);
+        drawText(hdc, rk, to_wstring(i + 1), i == 0 ? RGB(0xFF, 0xFF, 0xFF) : clrText, 11, true,
+                 DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        RECT nr{ gH.left + 44, ry + 2, gH.right - 72, ry + 22 };
+        drawText(hdc, nr, vName[i], clrText, 12, true, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        RECT cr{ gH.right - 72, ry + 2, gH.right - 16, ry + 22 };
+        drawText(hdc, cr, to_wstring(vCnt[i]) + L" 次", clrAccentDk, 11, true, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         int bwid = (gH.right - gH.left - 64) * vCnt[i] / (vCnt[0] > 0 ? vCnt[0] : 1);
         if (bwid < 8) bwid = 8;
-        RECT bar{ gH.left + 16, ry + 25, gH.left + 16 + bwid, ry + 31 };
+        RECT bar{ gH.left + 16, ry + 28, gH.left + 16 + bwid, ry + 34 };
         drawGradRound(hdc, bar, RGB(0xD9, 0xB8, 0x8F), RGB(0xF2, 0xE1, 0xCC), 3);
     }
     dashJumpRects_.push_back(gH); dashJumpPages_.push_back(PAGE_RECORDS);
@@ -1088,13 +1148,13 @@ void MainWindow::drawDashboard(HDC hdc, RECT rc) {
     int qy = gH.bottom - 50;
     RECT ql{ gH.left + 16, qy - 24, gH.right - 16, qy - 6 };
     drawText(hdc, ql, L"快捷入口", clrTextLt, 11, false, DT_LEFT | DT_VCENTER);
-    const wchar_t* qTxt[3] = { L"🔔 提醒中心", L"🐱 猫咪档案", L"📍 投喂点位" };
+    const wchar_t* qTxt[3] = { L"提醒中心", L"猫咪档案", L"投喂点位" };
     Page qPage[3] = { PAGE_ALERTS, PAGE_CATS, PAGE_POINTS };
     int qw = (gH.right - gH.left - 32 - 16) / 3;
     for (int i = 0; i < 3; ++i) {
         RECT qr{ gH.left + 16 + i * (qw + 8), qy, gH.left + 16 + i * (qw + 8) + qw, qy + 30 };
         fillAlpha(hdc, qr, RGB(0xFF, 0xFF, 0xFF), 220, 15);
-        drawText(hdc, qr, qTxt[i], clrText, 11, false, DT_CENTER | DT_VCENTER);
+        drawText(hdc, qr, qTxt[i], clrText, 11, false, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         dashJumpRects_.push_back(qr); dashJumpPages_.push_back(qPage[i]);
     }
 }
@@ -1111,41 +1171,148 @@ void MainWindow::onDashboardClick(int x, int y) {
     }
 }
 
-bool MainWindow::mapMarkerPos(const RECT& rc, int idx, POINT& out) const {
-    if (!campusMap_ || idx < 0 || idx >= 8) return false;
-    int contentX = sidebarW_, contentY = titleBarH_;
-    int contentH = rc.bottom - contentY - toolBarH_ - statusBarH_;
-    RECT mapRc;
-    mapRc.left   = contentX + margin_;
-    mapRc.top    = contentY + margin_;
-    mapRc.right  = rc.right - margin_;
-    mapRc.bottom = contentY + contentH - 50;
-    int mw = campusMap_->GetWidth();
-    int mh = campusMap_->GetHeight();
-    if (mw <= 0 || mh <= 0) return false;
-    double scale = min((double)(mapRc.right - mapRc.left) / mw,
-                       (double)(mapRc.bottom - mapRc.top) / mh);
-    int dx = mapRc.left + ((mapRc.right - mapRc.left) - (int)(mw * scale)) / 2;
-    int dy = mapRc.top + ((mapRc.bottom - mapRc.top) - (int)(mh * scale)) / 2;
-    static const double relX[8] = { 0.30, 0.62, 0.40, 0.25, 0.55, 0.70, 0.80, 0.65 };
-    static const double relY[8] = { 0.55, 0.30, 0.75, 0.85, 0.50, 0.40, 0.25, 0.60 };
-    out.x = dx + (int)(mw * relX[idx] * scale);
-    out.y = dy + (int)(mh * relY[idx] * scale);
+// ------------------------------------------------------------
+// 地图轮播：几何与交互（两张比例不同的地图左右滑动切换）
+// ------------------------------------------------------------
+namespace {
+// 底部轮播控件的位置（绘制与命中共用，保证点得到）
+void mapCtrlLayout(const RECT& a, RECT& bar, RECT& prev, RECT& next, RECT& d0, RECT& d1) {
+    int cx = (a.left + a.right) / 2;
+    int cy = a.bottom - 30;
+    bar.left = cx - 78;  bar.top = cy - 17;  bar.right = cx + 78;  bar.bottom = cy + 17;
+    prev.left = cx - 62; prev.top = cy - 13; prev.right = cx - 36; prev.bottom = cy + 13;
+    next.left = cx + 36; next.top = cy - 13; next.right = cx + 62; next.bottom = cy + 13;
+    d0.left = cx - 18;   d0.top = cy - 6;    d0.right = cx - 6;    d0.bottom = cy + 6;
+    d1.left = cx + 6;    d1.top = cy - 6;    d1.right = cx + 18;   d1.bottom = cy + 6;
+}
+}
+
+RECT MainWindow::mapDeckRect() const {
+    RECT rc = contentRect();                  // 已扣掉标题栏/工具栏/状态栏
+    RECT a;
+    a.left   = sidebarW_ + margin_;
+    a.top    = titleBarH_ + margin_;
+    a.right  = rc.right - margin_;
+    a.bottom = rc.bottom - 34;                // 底部留出提示行
+    return a;
+}
+
+RECT MainWindow::mapSlidePanel(int i) const {
+    RECT a = mapDeckRect();
+    int W = a.right - a.left;
+    const int gapPx = 24;                     // 两屏之间的间距
+    int shift = (int)(mapPos_ * (W + gapPx) + 0.5f);
+    RECT p;
+    p.left   = a.left + i * (W + gapPx) - shift;
+    p.top    = a.top;
+    p.right  = p.left + W;
+    p.bottom = a.bottom;
+    return p;
+}
+
+RECT MainWindow::mapSlideImage(int i) const {
+    RECT p = mapSlidePanel(i);
+    RECT in{ p.left + 14, p.top + 14, p.right - 14, p.bottom - 14 };
+    Gdiplus::Bitmap* bmp = (i == 0 ? campusMap_ : campusMap2_);
+    if (!bmp) return in;
+    int mw = bmp->GetWidth(), mh = bmp->GetHeight();
+    if (mw <= 0 || mh <= 0) return in;
+    double s = min((double)(in.right - in.left) / mw, (double)(in.bottom - in.top) / mh);
+    int dw = (int)(mw * s), dh = (int)(mh * s);
+    int spare = (in.right - in.left) - dw;
+    int dx = in.left + spare / 2;              // 竖版地图也居中放，两侧留白画猫咪图案
+    int dy = in.top + ((in.bottom - in.top) - dh) / 2;
+    RECT r{ dx, dy, dx + dw, dy + dh };
+    return r;
+}
+
+int MainWindow::mapCtrlHit(int x, int y) const {
+    if (!pointsMapView_) return -1;
+    RECT a = mapDeckRect(), bar, prev, next, d0, d1;
+    mapCtrlLayout(a, bar, prev, next, d0, d1);
+    auto in = [&](const RECT& r) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; };
+    if (in(prev)) return 0;
+    if (in(next)) return 1;
+    if (in(d0))   return 2;
+    if (in(d1))   return 3;
+    return -1;
+}
+
+void MainWindow::mapGoToSlide(int i) {
+    if (i < 0) i = 0;
+    if (i > 1) i = 1;
+    if (i != mapTarget_) mapSelPid_ = -1;     // 换图后收起上一次点选的信息卡
+    mapSlide_  = i;
+    mapTarget_ = i;
+    if (!hwnd_) return;
+    SetTimer(hwnd_, 1, 16, nullptr);          // 16ms 一帧做缓动，切换更顺滑
+}
+
+void MainWindow::mapAnimTick() {
+    float d = (float)mapTarget_ - mapPos_;
+    if (d > -0.004f && d < 0.004f) {
+        mapPos_ = (float)mapTarget_;
+        KillTimer(hwnd_, 1);
+    } else {
+        mapPos_ += d * 0.24f;
+    }
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+bool MainWindow::mapMarkerPos(int slide, int idx, POINT& out) const {
+    if (slide < 0 || slide > 1 || idx < 0 || idx >= 11) return false;
+    RECT img = mapSlideImage(slide);
+    if (img.right - img.left <= 0) return false;
+    // 两张地图比例不同，同一批点位在各自图上各存一套相对坐标
+    static const double relX[2][11] = {
+        // 横版校园地图
+        { 0.30, 0.62, 0.40, 0.25, 0.55, 0.70, 0.80, 0.65, 0.15, 0.88, 0.47 },
+        // 竖版猫咪生活地图
+        { 0.34, 0.62, 0.28, 0.20, 0.52, 0.44, 0.70, 0.58, 0.36, 0.76, 0.50 },
+    };
+    static const double relY[2][11] = {
+        { 0.55, 0.30, 0.75, 0.85, 0.50, 0.40, 0.25, 0.60, 0.34, 0.66, 0.12 },
+        { 0.30, 0.16, 0.63, 0.80, 0.46, 0.36, 0.68, 0.87, 0.90, 0.42, 0.09 },
+    };
+    out.x = img.left + (int)((img.right - img.left) * relX[slide][idx]);
+    out.y = img.top  + (int)((img.bottom - img.top) * relY[slide][idx]);
     return true;
+}
+
+// 当前轮播停在哪一张（拖动过程中取最近的那张）
+int MainWindow::mapCurSlide() const {
+    int c = (int)(mapPos_ + 0.5f);
+    return c < 0 ? 0 : (c > 1 ? 1 : c);
+}
+
+// 点击命中：返回点位 id
+int MainWindow::mapHitMarker(int x, int y) const {
+    if (!pointsMapView_) return -1;
+    auto& pts = app_.points().all();
+    int slide = mapCurSlide();
+    for (size_t i = 0; i < pts.size() && i < 11; ++i) {
+        POINT p;
+        if (!mapMarkerPos(slide, (int)i, p)) continue;
+        int dx = x - p.x, dy = y - p.y;
+        if (dx * dx + dy * dy <= 16 * 16) return pts[i]->id();
+    }
+    return -1;
 }
 
 // 地图版：鼠标移到某个点位圆点上就带出该点位的信息卡
 void MainWindow::onPointsMapHover(int x, int y) {
-    if (currentPage_ != PAGE_POINTS || !pointsMapView_) {
+    // 拖动中、或者轮播没停稳的时候不做悬停判断
+    if (currentPage_ != PAGE_POINTS || !pointsMapView_ || mapDragging_ ||
+        mapPos_ < mapCurSlide() - 0.05f || mapPos_ > mapCurSlide() + 0.05f) {
         if (hoverPid_ != -1) { hoverPid_ = -1; InvalidateRect(hwnd_, nullptr, TRUE); }
         return;
     }
-    RECT rc = contentRect();
     auto& pts = app_.points().all();
+    int slide = mapCurSlide();
     int found = -1;
-    for (size_t i = 0; i < pts.size() && i < 8; ++i) {
+    for (size_t i = 0; i < pts.size() && i < 11; ++i) {
         POINT p;
-        if (!mapMarkerPos(rc, (int)i, p)) continue;
+        if (!mapMarkerPos(slide, (int)i, p)) continue;
         int dx = x - p.x, dy = y - p.y;
         if (dx * dx + dy * dy <= 22 * 22) { found = pts[i]->id(); break; }
     }
@@ -1163,39 +1330,86 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
     int contentH = rc.bottom - contentY - toolBarH_ - statusBarH_;
 
     if (pointsMapView_) {
-        // ===== 地图版：全屏地图 + 点位标记 =====
-        RECT areaRc;
-        areaRc.left   = contentX + margin_;
-        areaRc.top    = contentY + margin_;
-        areaRc.right  = rc.right - margin_;
-        areaRc.bottom = contentY + contentH - 50;
-        // 卡片只包住地图图片本身（按原图比例居中），避免左右留出白边
-        RECT mapRc = areaRc;
-        if (campusMap_) {
-            int mw = campusMap_->GetWidth();
-            int mh = campusMap_->GetHeight();
-            if (mw > 0 && mh > 0) {
-                double scale = min((double)(areaRc.right - areaRc.left) / mw,
-                                   (double)(areaRc.bottom - areaRc.top) / mh);
-                int dw = (int)(mw * scale), dh = (int)(mh * scale);
-                int dx = areaRc.left + ((areaRc.right - areaRc.left) - dw) / 2;
-                int dy = areaRc.top + ((areaRc.bottom - areaRc.top) - dh) / 2;
-                mapRc = { dx, dy, dx + dw, dy + dh };
-            }
-        }
-        drawRoundRect(hdc, mapRc, clrCard, clrGold, 12);
-        if (campusMap_) {
-            drawBitmapScaled(hdc, campusMap_, mapRc);
+        // ===== 地图版：两张地图左右滑动切换（轮播）+ 点位标记 =====
+        RECT areaRc = mapDeckRect();
+        int deckSave = SaveDC(hdc);
+        IntersectClipRect(hdc, areaRc.left, areaRc.top, areaRc.right, areaRc.bottom);
 
-            // 8 个点位标记
+        static const wchar_t* mapTitle[2]  = { L"杭州校区校园地图 · 2026", L"猫咪生活地图 · 出没区域" };
+        for (int i = 0; i < 2; ++i) {
+            RECT p = mapSlidePanel(i);
+            if (p.right < areaRc.left - 30 || p.left > areaRc.right + 30) continue;   // 完全滑出就不画
+            Gdiplus::Bitmap* bmp = (i == 0 ? campusMap_ : campusMap2_);
+            RECT img = mapSlideImage(i);
+
+            // 面板底：柔和渐变，竖版地图两边的留白也算版面的一部分
+            drawGradRound(hdc, p, RGB(0xFF, 0xFF, 0xFF), RGB(0xFB, 0xEE, 0xE3), 18);
+
+            // 图片：投影 + 圆角相框 + 圆角裁切
+            RECT card{ img.left - 8, img.top - 8, img.right + 8, img.bottom + 8 };
+            RECT sh = card; OffsetRect(&sh, 0, 4);
+            fillAlpha(hdc, sh, RGB(0xD9, 0xB8, 0x8F), 55, 16);
+            drawRoundRect(hdc, card, clrCard, clrGold, 12);
+            if (bmp) {
+                HRGN imgRgn = CreateRoundRectRgn(img.left, img.top, img.right + 1, img.bottom + 1, 14, 14);
+                int imgSave = SaveDC(hdc);
+                ExtSelectClipRgn(hdc, imgRgn, RGN_AND);
+                drawBitmapScaled(hdc, bmp, img);
+                RestoreDC(hdc, imgSave);
+                DeleteObject(imgRgn);
+            }
+
+            // 顶部：标题胶囊（第一张海报自带标题，就不重复写了）+ 右上角页码
+            if (i == 1) {
+                RECT tp{ img.left + 14, img.top + 14, img.left + 210, img.top + 42 };
+                fillAlpha(hdc, tp, RGB(0xFF, 0xFF, 0xFF), 234, 14);
+                drawText(hdc, tp, mapTitle[i], clrText, 12, true, DT_CENTER | DT_VCENTER);
+            }
+            RECT pg{ img.right - 76, img.top + 14, img.right - 14, img.top + 42 };
+            fillAlpha(hdc, pg, RGB(0xFF, 0xFF, 0xFF), 234, 14);
+            drawText(hdc, pg, to_wstring(i + 1) + L" / 2", clrTextLt, 11, false, DT_CENTER | DT_VCENTER);
+
+            // 竖版地图居中后两侧留白：各排两列竖排的「保护流浪猫」字样当装饰
+            if (i == 1) {
+                // 竖排：一个字占一格，从上往下写
+                auto verticalText = [&](int x, int yTop, const wstring& s, COLORREF clr, int fs) {
+                    int lh = fs + 14;
+                    for (size_t k = 0; k < s.size(); ++k) {
+                        wchar_t one[2] = { s[k], 0 };
+                        RECT r{ x, yTop + (int)k * lh, x + fs + 10, yTop + (int)k * lh + lh };
+                        drawText(hdc, r, one, clr, fs, true, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    }
+                };
+                const wstring slogan = L"保护流浪猫";
+                int colGap = 30;
+                int groupW = 30 + colGap + 30;
+                int midY = (img.top + img.bottom) / 2;
+                // 左侧两列
+                int leftBlank = img.left - p.left;
+                if (leftBlank > 120) {
+                    int x0 = p.left + (leftBlank - groupW) / 2;
+                    verticalText(x0, midY - (int)((20 + 14) * 5) / 2, slogan, RGB(0xD9, 0x94, 0x8C), 20);
+                    verticalText(x0 + 30 + colGap, midY - (int)((16 + 14) * 5) / 2 + 8,
+                                 slogan, RGB(0xDF, 0xAE, 0x9E), 16);
+                }
+                // 右侧两列
+                int rightBlank = p.right - img.right;
+                if (rightBlank > 120) {
+                    int x0 = img.right + (rightBlank - groupW) / 2;
+                    verticalText(x0, midY - (int)((16 + 14) * 5) / 2 + 8, slogan, RGB(0xDF, 0xAE, 0x9E), 16);
+                    verticalText(x0 + 30 + colGap, midY - (int)((20 + 14) * 5) / 2, slogan, RGB(0xD9, 0x94, 0x8C), 20);
+                }
+            }
+
+            // ---- 点位标记：跟着各自那张地图一起滑动，点一下固定显示信息卡 ----
             auto& pts = app_.points().all();
-            for (size_t i = 0; i < pts.size() && i < 8; ++i) {
+            for (size_t k = 0; k < pts.size() && k < 11; ++k) {
                 POINT mp;
-                if (!mapMarkerPos(rc, (int)i, mp)) break;
+                if (!mapMarkerPos(i, (int)k, mp)) break;
                 int px = mp.x, py = mp.y;
-                bool hot = (hoverPid_ == pts[i]->id());
+                bool hot = (hoverPid_ == pts[k]->id() || mapSelPid_ == pts[k]->id());
                 if (hot) {
-                    // 悬停：外圈柔光
+                    // 悬停/选中：外圈柔光
                     HBRUSH glow = CreateSolidBrush(RGB(0xFB, 0xE7, 0xD8));
                     HPEN gpen = CreatePen(PS_SOLID, 1, RGB(0xFB, 0xE7, 0xD8));
                     SelectObject(hdc, glow); SelectObject(hdc, gpen);
@@ -1208,77 +1422,112 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
                 int rr = hot ? 14 : 12;
                 Ellipse(hdc, px - rr, py - rr, px + rr, py + rr);
                 DeleteObject(mk); DeleteObject(pen);
-                wstring label = wstring(L"#") + to_wstring(pts[i]->id()) + L" " + widen(pts[i]->name());
-                // 白色小胶囊标签，避免白字压在浅色地图上看不清
-                RECT lr; lr.left = px + 15; lr.top = py - 11; lr.right = px + 150; lr.bottom = py + 11;
-                drawRoundRect(hdc, lr, clrCard, hot ? clrWarn : RGB(0xEF, 0xDF, 0xD0), 9);
-                drawText(hdc, lr, label, clrText, 11, true,
-                         DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            }
-
-            // 悬停信息卡（跟随悬停的点位）
-            if (hoverPid_ > 0) {
-                const FeedingPoint* hp = nullptr;
-                int hi = -1;
-                for (size_t i = 0; i < pts.size() && i < 8; ++i)
-                    if (pts[i]->id() == hoverPid_) { hp = pts[i].get(); hi = (int)i; break; }
-                POINT mp;
-                if (hp && hi >= 0 && mapMarkerPos(rc, hi, mp)) {
-                    int bw = 232, bh = 108;
-                    int bx = mp.x + 26, by = mp.y - bh / 2;
-                    if (bx + bw > mapRc.right - 12) bx = mp.x - 26 - bw;   // 右边放不下就放左边
-                    if (by < mapRc.top + 12) by = mapRc.top + 12;
-                    if (by + bh > mapRc.bottom - 12) by = mapRc.bottom - 12 - bh;
-                    RECT cr{ bx, by, bx + bw, by + bh };
-                    // 阴影感的双层圆角卡
-                    RECT sh = cr; OffsetRect(&sh, 2, 3);
-                    drawRoundRect(hdc, sh, RGB(0xEE, 0xDD, 0xCC), RGB(0xEE, 0xDD, 0xCC), 14);
-                    drawRoundRect(hdc, cr, clrCard, clrGold, 14);
-
-                    RECT nr{ cr.left + 16, cr.top + 12, cr.right - 16, cr.top + 34 };
-                    drawText(hdc, nr, widen(hp->name()), clrText, 15, true,
-                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-                    RECT lr{ cr.left + 16, cr.top + 34, cr.right - 16, cr.top + 54 };
-                    drawText(hdc, lr, widen(hp->location()), clrTextLt, 12, false,
-                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-
-                    int pct = hp->stockPercent();
-                    RECT sr{ cr.left + 16, cr.top + 58, cr.right - 16, cr.top + 74 };
-                    drawText(hdc, sr, L"🍚 库存 " + to_wstring(hp->stockG()) + L" / " +
-                             to_wstring(hp->capacityG()) + L" g（" + to_wstring(pct) + L"%）",
-                             hp->needsRefill() ? clrWarn : clrText, 12, false,
-                             DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                    RECT bar{ cr.left + 16, cr.top + 76, cr.right - 16, cr.top + 84 };
-                    drawRoundRect(hdc, bar, RGB(0xF0, 0xE1, 0xD4), RGB(0xF0, 0xE1, 0xD4), 4);
-                    int fw = (bar.right - bar.left) * pct / 100;
-                    if (fw > 3) {
-                        COLORREF fc = hp->needsRefill() ? clrWarn : clrGold;
-                        RECT fb{ bar.left, bar.top, bar.left + fw, bar.bottom };
-                        drawRoundRect(hdc, fb, fc, fc, 4);
+                wstring label = wstring(L"#") + to_wstring(pts[k]->id()) + L" " + widen(pts[k]->name());
+                // 横版图空间大：标签常显；竖版图窄：圆点里写编号，名字交给弹出的信息卡
+                if (i == 0) {
+                    RECT lr;
+                    if (px + 165 <= img.right) {
+                        lr = { px + 15, py - 11, px + 165, py + 11 };
+                    } else {
+                        lr = { px - 165, py - 11, px - 15, py + 11 };
                     }
-
-                    wstring rt = hp->risk() == FeedingPoint::LOW ? L"低风险"
-                               : (hp->risk() == FeedingPoint::MEDIUM ? L"中风险" : L"高风险");
-                    RECT rp{ cr.left + 16, cr.top + 88, cr.left + 74, cr.top + 104 };
-                    COLORREF tone = hp->risk() == FeedingPoint::LOW ? clrGreen
-                                  : (hp->risk() == FeedingPoint::MEDIUM ? clrGold : clrWarn);
-                    drawRoundRect(hdc, rp, clrCardBg, tone, 8);
-                    drawText(hdc, rp, rt, tone == clrGold ? RGB(0xB2, 0x8B, 0x5C) : tone, 11, true,
+                    drawRoundRect(hdc, lr, clrCard, hot ? clrWarn : RGB(0xEF, 0xDF, 0xD0), 9);
+                    drawText(hdc, lr, label, clrText, 11, true,
+                             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                } else {
+                    RECT nr{ px - 11, py - 11, px + 11, py + 11 };
+                    drawText(hdc, nr, to_wstring(pts[k]->id()), RGB(0xFF, 0xFF, 0xFF), 10, true,
                              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                    RECT kr{ cr.left + 82, cr.top + 88, cr.right - 16, cr.top + 104 };
-                    wstring who = hp->keeper().empty() ? wstring(L"👤 待认领")
-                                                       : (L"👤 " + widen(hp->keeper()));
-                    if (!hp->lastFeedDate().empty()) who += L" · 最近 " + widen(hp->lastFeedDate());
-                    drawText(hdc, kr, who, clrTextLt, 11, false,
-                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 }
             }
         }
-        // 提示条紧跟地图卡片，避免下方留出空白
-        RECT tr; tr.left = contentX + margin_; tr.top = mapRc.bottom + 6;
-        tr.right = rc.right - margin_; tr.bottom = tr.top + 22;
-        drawText(hdc, tr, L"🗺 地图版：红点为投喂点位 · 鼠标移到圆点看详情 · 点工具栏「📍 切文字版」返回列表",
-                 clrTextLt, 12, false, DT_CENTER | DT_VCENTER);
+
+        // ---- 信息卡：鼠标悬停或点选的点位，跟着当前这张地图定位 ----
+        int selPid = (hoverPid_ > 0) ? hoverPid_ : mapSelPid_;
+        if (selPid > 0) {
+            RECT mapRc = mapSlideImage(mapCurSlide());
+            auto& pts = app_.points().all();
+            const FeedingPoint* hp = nullptr;
+            int hi = -1;
+            for (size_t i = 0; i < pts.size() && i < 11; ++i)
+                if (pts[i]->id() == selPid) { hp = pts[i].get(); hi = (int)i; break; }
+            POINT mp;
+            if (hp && hi >= 0 && mapMarkerPos(mapCurSlide(), hi, mp)) {
+                int bw = 232, bh = 108;
+                int bx = mp.x + 26, by = mp.y - bh / 2;
+                if (bx + bw > mapRc.right - 12) bx = mp.x - 26 - bw;   // 右边放不下就放左边
+                if (by < mapRc.top + 12) by = mapRc.top + 12;
+                if (by + bh > mapRc.bottom - 12) by = mapRc.bottom - 12 - bh;
+                RECT cr{ bx, by, bx + bw, by + bh };
+                // 阴影感的双层圆角卡
+                RECT sh = cr; OffsetRect(&sh, 2, 3);
+                drawRoundRect(hdc, sh, RGB(0xEE, 0xDD, 0xCC), RGB(0xEE, 0xDD, 0xCC), 14);
+                drawRoundRect(hdc, cr, clrCard, clrGold, 14);
+
+                RECT nr{ cr.left + 16, cr.top + 12, cr.right - 16, cr.top + 34 };
+                drawText(hdc, nr, widen(hp->name()), clrText, 15, true,
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                RECT lr{ cr.left + 16, cr.top + 34, cr.right - 16, cr.top + 54 };
+                drawText(hdc, lr, widen(hp->location()), clrTextLt, 12, false,
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                int pct = hp->stockPercent();
+                RECT sr{ cr.left + 16, cr.top + 58, cr.right - 16, cr.top + 74 };
+                drawText(hdc, sr, L"🍚 库存 " + to_wstring(hp->stockG()) + L" / " +
+                         to_wstring(hp->capacityG()) + L" g（" + to_wstring(pct) + L"%）",
+                         hp->needsRefill() ? clrWarn : clrText, 12, false,
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                RECT bar{ cr.left + 16, cr.top + 76, cr.right - 16, cr.top + 84 };
+                drawRoundRect(hdc, bar, RGB(0xF0, 0xE1, 0xD4), RGB(0xF0, 0xE1, 0xD4), 4);
+                int fw = (bar.right - bar.left) * pct / 100;
+                if (fw > 3) {
+                    COLORREF fc = hp->needsRefill() ? clrWarn : clrGold;
+                    RECT fb{ bar.left, bar.top, bar.left + fw, bar.bottom };
+                    drawRoundRect(hdc, fb, fc, fc, 4);
+                }
+
+                wstring rt = hp->risk() == FeedingPoint::LOW ? L"低风险"
+                           : (hp->risk() == FeedingPoint::MEDIUM ? L"中风险" : L"高风险");
+                RECT rp{ cr.left + 16, cr.top + 88, cr.left + 74, cr.top + 104 };
+                COLORREF tone = hp->risk() == FeedingPoint::LOW ? clrGreen
+                              : (hp->risk() == FeedingPoint::MEDIUM ? clrGold : clrWarn);
+                drawRoundRect(hdc, rp, clrCardBg, tone, 8);
+                drawText(hdc, rp, rt, tone == clrGold ? RGB(0xB2, 0x8B, 0x5C) : tone, 11, true,
+                         DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                RECT kr{ cr.left + 82, cr.top + 88, cr.right - 16, cr.top + 104 };
+                wstring who = hp->keeper().empty() ? wstring(L"👤 待认领")
+                                                   : (L"👤 " + widen(hp->keeper()));
+                if (!hp->lastFeedDate().empty()) who += L" · 最近 " + widen(hp->lastFeedDate());
+                drawText(hdc, kr, who, clrTextLt, 11, false,
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
+        }
+        RestoreDC(hdc, deckSave);
+
+        // ---- 底部轮播控件：左右箭头 + 圆点指示 ----
+        RECT bar, prevRc, nextRc, d0, d1;
+        mapCtrlLayout(areaRc, bar, prevRc, nextRc, d0, d1);
+        RECT barSh = bar; OffsetRect(&barSh, 0, 2);
+        fillAlpha(hdc, barSh, RGB(0xD9, 0xB8, 0x8F), 45, 20);
+        drawRoundRect(hdc, bar, RGB(0xFF, 0xFF, 0xFF), RGB(0xEF, 0xDF, 0xD0), 20);
+        int cur = (int)(mapPos_ + 0.5f);
+        drawText(hdc, prevRc, L"‹", cur > 0 ? clrAccentDk : RGB(0xD8, 0xC8, 0xB8), 18, true,
+                 DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        drawText(hdc, nextRc, L"›", cur < 1 ? clrAccentDk : RGB(0xD8, 0xC8, 0xB8), 18, true,
+                 DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        // 圆点指示：当前页那颗拉长成小胶囊、颜色更深
+        for (int k = 0; k < 2; ++k) {
+            RECT dot = (k == 0) ? d0 : d1;
+            if (k == cur) { dot.left -= 3; dot.right += 3; }
+            COLORREF dc = (k == cur) ? clrAccent : RGB(0xE8, 0xD8, 0xCC);
+            drawRoundRect(hdc, dot, dc, dc, 6);
+        }
+
+        // 提示条
+        RECT tr; tr.left = areaRc.left; tr.top = areaRc.bottom + 8;
+        tr.right = areaRc.right; tr.bottom = tr.top + 24;
+        drawText(hdc, tr, L"🗺 按住地图左右拖动 / 滚轮 / 点箭头切换两张地图 · 红点为投喂点位，点一下看详情",
+                 clrTextLt, 12, false, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     } else {
         // ===== 文字版：整条总览带 + 点位卡片网格（与其他页面布局区分）=====
         auto& pts = app_.points().all();
@@ -1296,7 +1545,7 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
 
         // ---------- 顶部：一整条总览卡（不再用 4 张小 KPI 卡）----------
         RECT ov{ left, top, right, top + 84 };
-        drawRoundRect(hdc, ov, clrCard, RGB(0xEF, 0xDF, 0xD0), 16);
+        drawGradRound(hdc, ov, RGB(0xFF, 0xFF, 0xFF), RGB(0xFA, 0xEC, 0xE0), 16);
 
         RECT ot{ ov.left + 24, ov.top + 14, ov.left + 430, ov.top + 42 };
         drawText(hdc, ot, L"🏠 校园投喂点位", clrText, 18, true,
@@ -1561,7 +1810,7 @@ void MainWindow::drawCatsPage(HDC hdc, RECT rc) {
         if (cur < firstIdx || cur >= lastIdx) continue;  // 不在当前屏的卡片不画
         RECT cr = catCardRect(rc, cur);
 
-        drawRoundRect(hdc, cr, clrCard, RGB(0xEE, 0xDD, 0xCC), 12);
+        drawGradRound(hdc, cr, RGB(0xFF, 0xFF, 0xFF), RGB(0xFB, 0xEE, 0xE3), 12);
 
         // 选中态：珊瑚色粗描边
         if (c->id() == selectedCatId_) {
@@ -1675,7 +1924,7 @@ void MainWindow::drawRecordsPage(HDC hdc, RECT rc) {
     // ---------- 顶部筛选区：关键词 + 4 个下拉框 + 重置 ----------
     const int fH = 92;                       // 与 recordRowRect 的硬编码保持一致
     RECT fRc{ left, top, right, top + fH };
-    drawRoundRect(hdc, fRc, clrCard, RGB(0xEF, 0xDF, 0xD0), 14);
+    drawGradRound(hdc, fRc, RGB(0xFF, 0xFF, 0xFF), RGB(0xFB, 0xEF, 0xE4), 14);
     recHitRects_.clear();
     recHitTypes_.clear();
 
@@ -1741,7 +1990,7 @@ void MainWindow::drawRecordsPage(HDC hdc, RECT rc) {
     // ---------- 主卡：表头 + 流水行 ----------
     int mainTop = top + fH + 16;
     RECT mainRc{ left, mainTop, right, rc.bottom - 10 };
-    drawRoundRect(hdc, mainRc, clrCard, RGB(0xEF, 0xDF, 0xD0), 14);
+    drawGradRound(hdc, mainRc, RGB(0xFF, 0xFF, 0xFF), RGB(0xFB, 0xEE, 0xE3), 14);
 
     RECT hd{ mainRc.left + 22, mainRc.top + 16, mainRc.right - 150, mainRc.top + 44 };
     drawText(hdc, hd, L"🍚 投喂流水", clrText, 17, true,
@@ -1756,7 +2005,7 @@ void MainWindow::drawRecordsPage(HDC hdc, RECT rc) {
     int c2 = mainRc.left + 214;   // 点位
     int c3 = mainRc.left + 414;   // 志愿者
     int c4 = mainRc.left + 564;   // 克数
-    int c5 = mainRc.left + 664;   // 见到猫咪
+    int c5 = mainRc.left + 754;   // 见到猫咪（与左侧各列保持相近的间距）
 
     // 表头条
     RECT th{ mainRc.left + 16, mainRc.top + 52, mainRc.right - 16, mainRc.top + 88 };
@@ -2086,10 +2335,120 @@ void MainWindow::resetRecordFilters() {
     InvalidateRect(hwnd_, nullptr, TRUE);
 }
 
+// ---- 提醒清单：生成/布局/命中/标记完成 ----
+RECT MainWindow::alertPanelRect() const {
+    RECT cr = clientRect();
+    int left  = sidebarW_ + margin_;
+    int right = cr.right - margin_;
+    int top   = titleBarH_ + 8;
+    int mainTop = top + 96 + 16;                     // 顶部 4 个 KPI 卡之后
+    int mainBottom = cr.bottom - toolBarH_ - statusBarH_ - 10;
+    int leftW = (right - left) * 62 / 100;
+    return RECT{ left, mainTop, left + leftW, mainBottom };
+}
+
+RECT MainWindow::alertBtnRect(const RECT& panel, int slot) const {
+    int rowTop = panel.top + 52 + slot * 58;
+    return RECT{ panel.right - 108, rowTop + 17, panel.right - 20, rowTop + 41 };
+}
+
+// 右侧小贴士面板：与 drawAlertsPage 的 rp 完全一致
+RECT MainWindow::alertSideRect() const {
+    RECT cr = clientRect();
+    int left  = sidebarW_ + margin_;
+    int right = cr.right - margin_;
+    int top   = titleBarH_ + 8;
+    int mainTop = top + 96 + 16;
+    int mainBottom = cr.bottom - toolBarH_ - statusBarH_ - 10;
+    int leftW = (right - left) * 62 / 100;
+    return RECT{ left + leftW + 16, mainTop, right, mainBottom };
+}
+
+// 第 i 条小贴士右侧那个胶囊按钮
+RECT MainWindow::alertTipPillRect(const RECT& panel, int i) const {
+    int rr = panel.right - 20;
+    int ry = panel.top + 16 + 84 + i * 48;
+    return RECT{ rr - 94, ry + 9, rr, ry + 33 };
+}
+
+int MainWindow::alertTipHit(int x, int y) const {
+    RECT panel = alertSideRect();
+    for (int i = 0; i < 3; ++i) {
+        RECT r = alertTipPillRect(panel, i);
+        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return i;
+    }
+    return -1;
+}
+
+vector<MainWindow::AlertRow> MainWindow::buildAlertRows() const {
+    const auto today = AppController::todayString();
+    auto notes = app_.notifications().generate(today, app_.cats());
+
+    vector<AlertRow> rows;
+    for (const auto& n : notes) {
+        wstring msg = widen(n);
+        // 点过「完成」的提醒不再出现
+        bool done = false;
+        for (const auto& k : alertDone_) if (k == msg) { done = true; break; }
+        if (done) continue;
+
+        AlertRow row;
+        row.key = msg;
+
+        // 去掉开头的 emoji，只留正文
+        wstring body = msg;
+        if (body.size() > 1 && body[0] >= 0xD800 && body[0] <= 0xDBFF) body.erase(0, 2);
+        while (!body.empty() && body[0] == L' ') body.erase(0, 1);
+
+        // 拆点位名/猫咪名作标题
+        row.title = L"系统提醒";
+        size_t qa = body.find(L"「"), qb = body.find(L"」");
+        if (qa != wstring::npos && qb != wstring::npos && qb > qa) {
+            row.title = body.substr(qa + 1, qb - qa - 1);
+            body = body.substr(qb + 1);
+            while (!body.empty() && (body[0] == L'，' || body[0] == L' ')) body.erase(0, 1);
+        }
+        row.body = body;
+
+        row.tone = clrGreen; row.tag = L"一切正常";
+        if (msg.find(L"💧") != wstring::npos)      { row.tone = clrGold;     row.tag = L"需补粮"; }
+        else if (msg.find(L"⏰") != wstring::npos) { row.tone = clrWarn;     row.tag = L"需巡点"; }
+        else if (msg.find(L"🩺") != wstring::npos) { row.tone = clrAccentDk; row.tag = L"需关注"; }
+        rows.push_back(row);
+    }
+    return rows;
+}
+
+int MainWindow::alertBtnHit(int x, int y) const {
+    RECT panel = alertPanelRect();
+    auto rows = buildAlertRows();
+    for (int k = 0; k < ALERT_VISIBLE; ++k) {
+        int i = alertScroll_ + k;
+        if (i >= (int)rows.size()) break;
+        RECT r = alertBtnRect(panel, k);
+        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return i;
+    }
+    return -1;
+}
+
+void MainWindow::completeAlert(int idx) {
+    auto rows = buildAlertRows();
+    if (idx < 0 || idx >= (int)rows.size()) return;
+    alertDone_.push_back(rows[idx].key);
+    alertHover_ = -1;
+    // 划掉后整体上移，滚动位置不够就收回来
+    int total = (int)rows.size() - 1;
+    int maxScroll = total - ALERT_VISIBLE;
+    if (maxScroll < 0) maxScroll = 0;
+    if (alertScroll_ > maxScroll) alertScroll_ = maxScroll;
+    setStatus(L"✅ 已完成一条提醒：" + rows[idx].title);
+    InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
 // 提醒中心：顶部 KPI 统计 + 左侧提醒清单 + 右侧救助小贴士
 void MainWindow::drawAlertsPage(HDC hdc, RECT rc) {
     const auto today = AppController::todayString();
-    auto notes = app_.notifications().generate(today);
+    auto notes = app_.notifications().generate(today, app_.cats());
     auto stats = app_.statistics();
 
     int left  = sidebarW_ + margin_;
@@ -2125,7 +2484,7 @@ void MainWindow::drawAlertsPage(HDC hdc, RECT rc) {
         cr.right = cr.left + kpiW;
         cr.top   = top;
         cr.bottom = top + kpiH;
-        drawRoundRect(hdc, cr, clrCard, RGB(0xEF, 0xDF, 0xD0), 14);
+        drawGradRound(hdc, cr, RGB(0xFF, 0xFF, 0xFF), RGB(0xFB, 0xEE, 0xE3), 14);   // 与仪表盘一致的渐层卡片
 
         // 图标圆底 + 随机小猫图案（垂直居中，文字整体右移避免压到图案）
         drawBadgeIcon(hdc, cr.left + 38, cr.top + kpiH / 2, 18, kpis[i].tone, 211 + i * 13);
@@ -2150,43 +2509,33 @@ void MainWindow::drawAlertsPage(HDC hdc, RECT rc) {
 
     RECT lp{ left, mainTop, left + leftW, mainBottom };
     RECT rp{ left + leftW + 16, mainTop, right, mainBottom };
-    drawRoundRect(hdc, lp, clrCard, RGB(0xEF, 0xDF, 0xD0), 14);
-    drawRoundRect(hdc, rp, clrCardBg, clrGold, 14);
+    // 提醒中心：改成和仪表盘同一套渐层卡片（白 -> 暖米），不再是纯线稿
+    drawGradRound(hdc, lp, RGB(0xFF, 0xFF, 0xFF), RGB(0xFB, 0xEE, 0xE3), 14);
+    drawGradRound(hdc, rp, RGB(0xFF, 0xFF, 0xFF), RGB(0xFA, 0xEE, 0xE2), 14);
 
     // ---- 左侧：提醒清单 ----
     RECT lh{ lp.left + 22, lp.top + 16, lp.right - 112, lp.top + 44 };
     drawText(hdc, lh, L"🔔 提醒清单", clrText, 17, true,
              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    // 清单按条渲染：一屏 5 条，滚轮下滑；点右侧「完成」划掉该条，下面的行自动上移
+    auto rows = buildAlertRows();
+    int total = (int)rows.size();
+    int maxScroll = total - ALERT_VISIBLE;
+    if (maxScroll < 0) maxScroll = 0;
+    if (alertScroll_ > maxScroll) alertScroll_ = maxScroll;
+    if (alertScroll_ < 0) alertScroll_ = 0;
+
     RECT badge{ lp.right - 104, lp.top + 17, lp.right - 16, lp.top + 43 };
-    drawRoundRect(hdc, badge, clrCardBg, clrGold, 13);
-    drawText(hdc, badge, L"共 " + to_wstring(notes.size()) + L" 条", clrTextLt, 13, false,
+    drawRoundRect(hdc, badge, clrBg, clrGold, 13);
+    drawText(hdc, badge, L"共 " + to_wstring(total) + L" 条", clrTextLt, 13, false,
              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     int rowTop = lp.top + 52;
-    const int rowH = 64;
-    int shown = 0;
-    for (size_t i = 0; i < notes.size(); ++i) {
-        if (rowTop + rowH > lp.bottom - 10) break;
-
-        wstring msg = widen(notes[i]);
-
-        // 去掉开头的 emoji，只留正文
-        wstring body = msg;
-        if (body.size() > 1 && body[0] >= 0xD800 && body[0] <= 0xDBFF) body.erase(0, 2);
-        while (!body.empty() && body[0] == L' ') body.erase(0, 1);
-
-        // 拆点位名作标题
-        wstring title = L"系统提醒";
-        size_t qa = body.find(L"「"), qb = body.find(L"」");
-        if (qa != wstring::npos && qb != wstring::npos && qb > qa) {
-            title = body.substr(qa + 1, qb - qa - 1);
-            body = body.substr(qb + 1);
-            while (!body.empty() && (body[0] == L'，' || body[0] == L' ')) body.erase(0, 1);
-        }
-
-        COLORREF tagClr = clrGreen; wstring tag = L"一切正常";
-        if (msg.find(L"💧") != wstring::npos)      { tagClr = clrGold; tag = L"需补粮"; }
-        else if (msg.find(L"⏰") != wstring::npos) { tagClr = clrWarn; tag = L"需巡点"; }
+    const int rowH = 58;
+    for (int k = 0; k < ALERT_VISIBLE; ++k) {
+        int i = alertScroll_ + k;
+        if (i >= total) break;
+        const AlertRow& row = rows[i];
 
         // 分隔线
         RECT ln{ lp.left + 20, rowTop + rowH - 1, lp.right - 20, rowTop + rowH };
@@ -2196,30 +2545,57 @@ void MainWindow::drawAlertsPage(HDC hdc, RECT rc) {
 
         // 图标圆底 + 随机小猫图案
         int cx = lp.left + 48, cy = rowTop + rowH / 2;
-        drawBadgeIcon(hdc, cx, cy, 18, tagClr, 307 + (int)i * 17);
+        drawBadgeIcon(hdc, cx, cy, 18, row.tone, 307 + i * 17);
 
-        // 点位名 + 描述
-        RECT nr{ cx + 32, rowTop + 11, lp.right - 118, rowTop + 33 };
-        drawText(hdc, nr, title, clrText, 15, true,
+        // 标题 + 描述
+        RECT nr{ cx + 32, rowTop + 7, lp.right - 176, rowTop + 29 };
+        drawText(hdc, nr, row.title, clrText, 15, true,
                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        RECT mr{ cx + 32, rowTop + 33, lp.right - 118, rowTop + 56 };
-        drawText(hdc, mr, body, clrTextLt, 13, false,
+        RECT mr{ cx + 32, rowTop + 29, lp.right - 176, rowTop + 51 };
+        drawText(hdc, mr, row.body, clrTextLt, 13, false,
                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-        // 分类胶囊
-        COLORREF tagTxt = (tagClr == clrGold) ? RGB(0xB2, 0x8B, 0x5C) : tagClr;
-        RECT pill{ lp.right - 108, rowTop + 19, lp.right - 20, rowTop + 43 };
-        drawRoundRect(hdc, pill, clrCardBg, tagClr, 12);
-        drawText(hdc, pill, tag, tagTxt, 12, true, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        // 类型胶囊
+        COLORREF tagTxt = (row.tone == clrGold) ? RGB(0xB2, 0x8B, 0x5C) : row.tone;
+        RECT tagRc{ lp.right - 170, rowTop + 18, lp.right - 114, rowTop + 40 };
+        drawRoundRect(hdc, tagRc, clrBg, row.tone, 11);
+        drawText(hdc, tagRc, row.tag, tagTxt, 12, true, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+        // 「完成」按钮：点一下这条就算处理完，整行移除
+        RECT pill = alertBtnRect(lp, k);
+        bool hover = (alertHover_ == i);
+        drawRoundRect(hdc, pill, hover ? RGB(0xFB, 0xE6, 0xDE) : clrBg, row.tone, 12);
+        drawText(hdc, pill, L"✔ 完成", tagTxt, 12, true,
+                 DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
         rowTop += rowH;
-        ++shown;
     }
-    if (shown < (int)notes.size()) {
+
+    // 可滚动时右侧给一条细滚动条，提示还能往下滑
+    if (total > ALERT_VISIBLE) {
+        int barTop = lp.top + 54, barBottom = lp.top + 54 + ALERT_VISIBLE * rowH - 4;
+        RECT track{ lp.right - 14, barTop, lp.right - 10, barBottom };
+        drawRoundRect(hdc, track, RGB(0xF7, 0xE9, 0xDD), RGB(0xF0, 0xDE, 0xCE), 2);
+        int trackH = barBottom - barTop;
+        int thumbH = trackH * ALERT_VISIBLE / total;
+        if (thumbH < 24) thumbH = 24;
+        int thumbTop = barTop + (trackH - thumbH) * alertScroll_ / max(1, maxScroll);
+        RECT thumb{ track.left, thumbTop, track.right, thumbTop + thumbH };
+        drawRoundRect(hdc, thumb, RGB(0xE0, 0xB9, 0x8E), RGB(0xE0, 0xB9, 0x8E), 2);
+    }
+
+    // 底部提示
+    if (total > ALERT_VISIBLE) {
         RECT fr{ lp.left + 22, rowTop, lp.right - 20, rowTop + 22 };
-        drawText(hdc, fr, L"… 还有 " + to_wstring(notes.size() - shown) + L" 条提醒未显示",
+        drawText(hdc, fr, L"🖱 滚轮上下滑动查看全部提醒 · 已完成 " +
+                 to_wstring((int)alertDone_.size()) + L" 条",
                  clrTextLt, 12, false, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        rowTop += 24;
+        rowTop += 22;
+    } else if (!alertDone_.empty()) {
+        RECT fr{ lp.left + 22, rowTop, lp.right - 20, rowTop + 22 };
+        drawText(hdc, fr, L"✅ 已完成 " + to_wstring((int)alertDone_.size()) + L" 条提醒",
+                 clrTextLt, 12, false, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        rowTop += 22;
     }
 
     // ---- 左侧下：最近投喂动态 ----
@@ -2288,8 +2664,9 @@ void MainWindow::drawAlertsPage(HDC hdc, RECT rc) {
         drawText(hdc, nr, tips[i].name, clrText, 14, true,
                  DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-        RECT pr{ rr - 94, ry + 9, rr, ry + 33 };
-        drawRoundRect(hdc, pr, clrCard, tips[i].tone, 12);
+        RECT pr = alertTipPillRect(rp, (int)i);
+        bool sel = (tipFocus_ == (int)i);
+        drawRoundRect(hdc, pr, sel ? RGB(0xFB, 0xE6, 0xDE) : clrBg, tips[i].tone, 12);
         drawText(hdc, pr, tips[i].state, tips[i].tone, 12, true,
                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
@@ -2323,12 +2700,60 @@ void MainWindow::drawAlertsPage(HDC hdc, RECT rc) {
         ry += 26;
     }
 
-    // 底部温馨提示
-    RECT tip{ rl, rp.bottom - 88, rr, rp.bottom - 18 };
-    drawRoundRect(hdc, tip, clrCard, clrGold, 12);
-    RECT tt{ tip.left + 16, tip.top + 12, tip.right - 14, tip.bottom - 10 };
-    drawText(hdc, tt, L"🐱 投喂完记得去「投喂记录」打卡，\n让每一次投喂都有迹可循～",
-             clrTextLt, 13, false, DT_LEFT | DT_TOP | DT_WORDBREAK);
+    // 底部提示框：点上面的小贴士按钮，这里显示对应明细
+    int boxTop = rp.bottom - (tipFocus_ >= 0 ? 150 : 88);
+    RECT tip{ rl, boxTop, rr, rp.bottom - 18 };
+    COLORREF boxTone = clrGold;
+    if (tipFocus_ == 1) boxTone = clrWarn;
+    else if (tipFocus_ == 2) boxTone = clrAccentDk;
+    drawRoundRect(hdc, tip, clrBg, boxTone, 12);
+
+    RECT tt{ tip.left + 16, tip.top + 10, tip.right - 14, tip.bottom - 8 };
+    if (tipFocus_ < 0) {
+        drawText(hdc, tt, L"🐱 点上面的小贴士，这里会列出对应的点位与猫咪；\n投喂完记得去「投喂记录」打卡，让每一次投喂都有迹可循～",
+                 clrTextLt, 13, false, DT_LEFT | DT_TOP | DT_WORDBREAK);
+    } else {
+        const wchar_t* tagName[3] = { L"需补粮", L"需巡点", L"需关注" };
+        const wchar_t* headIcon[3] = { L"💧", L"🕐", L"🩺" };
+        const wchar_t* emptyHint[3] = {
+            L"所有点位库存都充足，暂时不用补粮～",
+            L"所有点位都在建议间隔内投喂过，巡点节奏很好～",
+            L"在册猫咪都很健康，继续保持～"
+        };
+        vector<wstring> lines;
+        auto rows = buildAlertRows();
+        for (const auto& r : rows)
+            if (r.tag == tagName[tipFocus_]) lines.push_back(r.title + L" · " + r.body);
+
+        RECT hr{ tt.left, tt.top, tt.right, tt.top + 24 };
+        drawText(hdc, hr, wstring(headIcon[tipFocus_]) + L" " + tagName[tipFocus_] +
+                 L" · " + to_wstring((int)lines.size()) + L" 条明细",
+                 clrText, 14, true, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+        int y = tt.top + 26;
+        int maxLines = (tt.bottom - y) / 22;
+        if (maxLines > 4) maxLines = 4;
+        int totalN = (int)lines.size();
+        bool more = totalN > maxLines;
+        int cap = more ? maxLines - 1 : maxLines;
+        for (int i = 0; i < totalN && i < cap; ++i) {
+            RECT lr2{ tt.left, y, tt.right, y + 20 };
+            drawText(hdc, lr2, L"· " + lines[i], clrTextLt, 12, false,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            y += 22;
+        }
+        if (more) {
+            RECT mr2{ tt.left, y, tt.right, y + 20 };
+            drawText(hdc, mr2, L"… 还有 " + to_wstring(totalN - cap) +
+                     L" 条，可在左侧清单逐条点「完成」处理", clrTextLt, 12, false,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        }
+        if (lines.empty()) {
+            RECT er{ tt.left, y, tt.right, y + 20 };
+            drawText(hdc, er, emptyHint[tipFocus_], clrTextLt, 12, false,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        }
+    }
 }
 // 关于页：无边框大图排版（左侧文案 + 右侧抠图大猫 + 真实数据）
 void MainWindow::drawAboutPage(HDC hdc, RECT rc) {
@@ -2496,6 +2921,9 @@ void MainWindow::onActionClicked(int actId) {
             if (currentPage_ == PAGE_POINTS) {
                 pointsMapView_ = !pointsMapView_;
                 hoverPid_ = -1;
+                // 每次进地图版都从第一张地图开始
+                mapPos_ = 0.0f; mapTarget_ = 0; mapSlide_ = 0; mapDragging_ = false; mapSelPid_ = -1;
+                if (hwnd_) KillTimer(hwnd_, 1);
                 // 两个页面都是自绘，列表控件始终隐藏，避免盖住绘制内容
                 ShowWindow(listBox_, SW_HIDE);
                 ShowWindow(detailBox_, SW_HIDE);
@@ -2506,7 +2934,53 @@ void MainWindow::onActionClicked(int actId) {
             refreshPage();
             break;
         case ID_ACT_ABOUT:  showAboutDialog(); break;
-        case ID_ACT_DECOR:  setDecorEdit(!decorEdit_); break;
+        case ID_ACT_CLEAR:  onClearRecords(); break;
+        case ID_ACT_RESTORE: onRestoreRecords(); break;
+    }
+}
+
+// 恢复刚刚删除/清空的投喂流水（撤销快照）
+void MainWindow::onRestoreRecords() {
+    if (currentPage_ != PAGE_RECORDS) return;
+    if (recUndo_.empty()) {
+        MessageBoxW(hwnd_, L"没有可以恢复的流水（恢复只能找回本次运行中刚删除或刚清空的数据）。",
+                    L"提示", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    try {
+        app_.records().loadFrom(recUndo_);
+        app_.save();
+        recUndo_.clear();
+        selectedRecordId_ = -1;
+        recScroll_ = 0;
+        refreshPage();
+        setStatus(L"已恢复刚才删除的投喂流水");
+    } catch (const AppException& ex) {
+        MessageBoxW(hwnd_, widen(ex.what()).c_str(), L"操作失败", MB_OK | MB_ICONERROR);
+    }
+}
+
+// 清空全部投喂流水（二次确认）
+void MainWindow::onClearRecords() {
+    if (currentPage_ != PAGE_RECORDS) return;
+    if (app_.records().all().empty()) {
+        MessageBoxW(hwnd_, L"现在还没有投喂流水可以清空～", L"提示", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    int confirm = MessageBoxW(hwnd_,
+        L"确定要清空全部投喂流水吗？清空后无法恢复（点位与猫咪资料不受影响）。",
+        L"确认清空", MB_YESNO | MB_ICONWARNING);
+    if (confirm != IDYES) return;
+    recUndo_ = app_.records().all();       // 清空前留一份，可点「↺ 恢复」找回
+    try {
+        app_.records().clear();
+        app_.save();
+        selectedRecordId_ = -1;
+        recScroll_ = 0;
+        refreshPage();
+        setStatus(L"已清空全部投喂流水并保存");
+    } catch (const AppException& ex) {
+        MessageBoxW(hwnd_, widen(ex.what()).c_str(), L"操作失败", MB_OK | MB_ICONERROR);
     }
 }
 
@@ -2544,6 +3018,8 @@ void MainWindow::onDelete() {
     int confirm = MessageBoxW(hwnd_, L"确定要删除该项吗？相关数据将被移除。",
                               L"确认删除", MB_YESNO | MB_ICONWARNING);
     if (confirm != IDYES) return;
+    // 投喂流水先存一份撤销快照，删错了能点「↺ 恢复」找回
+    if (currentPage_ == PAGE_RECORDS) recUndo_ = app_.records().all();
     try {
         switch (currentPage_) {
             case PAGE_POINTS:  app_.removePoint(id);  break;
@@ -2750,40 +3226,37 @@ void MainWindow::showAboutDialog() {
 void MainWindow::paintAll(HDC hdc) {
     RECT rc = clientRect();
 
-    // 主背景（奶油色）
+    // 内容底色：奶油 -> 蜜桃的柔和渐层（与仪表盘同一套底子）
     HBRUSH bg = CreateSolidBrush(clrBg);
     FillRect(hdc, &rc, bg);
     DeleteObject(bg);
-    // 侧边栏
-    RECT side = rc; side.right = sidebarW_;
-    HBRUSH sb = CreateSolidBrush(clrSidebar);
-    FillRect(hdc, &side, sb);
-    DeleteObject(sb);
-    // Logo 区（侧边栏顶部 60px）
-    RECT logo = side; logo.bottom = logo.top + 60;
-    HBRUSH lb = CreateSolidBrush(clrAccentDk);
-    FillRect(hdc, &logo, lb);
-    DeleteObject(lb);
-    // Logo 文字
-    SetTextColor(hdc, RGB(0xFF,0xFF,0xFF));
-    SetBkMode(hdc, TRANSPARENT);
-    HFONT hLogo = CreateFontW(18, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        DEFAULT_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei");
-    HFONT oldLogo = (HFONT)SelectObject(hdc, hLogo);
-    DrawTextW(hdc, L"🐾 喵星救助站", -1, &logo, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    SelectObject(hdc, oldLogo);
-    DeleteObject(hLogo);
+    RECT bgArea = rc; bgArea.left = sidebarW_;
+    drawGradRound(hdc, bgArea, clrBg, RGB(0xF7, 0xE2, 0xCE), 0);
 
-    // 顶部标题栏
+    // 顶部标题栏：白 -> 奶油渐层，与下方内容自然过渡
     RECT titleRc;
     titleRc.left = sidebarW_;
     titleRc.top = 0;
     titleRc.right = rc.right;
     titleRc.bottom = titleBarH_;
-    HBRUSH tb = CreateSolidBrush(clrCard);
-    FillRect(hdc, &titleRc, tb);
-    DeleteObject(tb);
+    drawGradRound(hdc, titleRc, RGB(0xFF, 0xFD, 0xFB), RGB(0xFA, 0xEF, 0xE4), 0);
+
+    // 右侧背景光斑（半透明叠加，制造通透感）
+    fillAlpha(hdc, RECT{ rc.right - 430, titleBarH_ - 60, rc.right + 70, titleBarH_ + 300 },
+              RGB(0xF6, 0xCB, 0xAB), 80, 240);
+    fillAlpha(hdc, RECT{ rc.right - 300, rc.bottom - 270, rc.right + 60, rc.bottom },
+              RGB(0xE8, 0xA1, 0x9A), 32, 200);
+
+    // 侧边栏：四周留白 + 大圆角 + 深可可渐层，和右侧奶油底自然衔接
+    RECT side{ 8, 8, sidebarW_ - 4, rc.bottom - 8 };
+    fillAlpha(hdc, RECT{ side.left + 3, side.top + 8, side.right + 5, side.bottom + 8 },
+              RGB(0x7A, 0x5A, 0x48), 34, 26);
+    drawGradRound(hdc, side, kSideGradTop, kSideGradBot, 26);
+    // Logo 胶囊（与选中态同一套珊瑚渐变）
+    RECT logo{ side.left + 12, side.top + 12, side.right - 12, side.top + 64 };
+    drawGradRound(hdc, logo, RGB(0xE8, 0xA1, 0x9A), RGB(0xC5, 0x76, 0x59), 18);
+    drawText(hdc, logo, L"🐾 喵星救助站", RGB(0xFF, 0xFF, 0xFF), 17, true,
+             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     // 标题文字
     RECT tr = titleRc; tr.left += margin_; tr.top += 8;
@@ -2823,29 +3296,24 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 my = (int)(my / self->uiScaleY_ + 0.5f);
                 TRACKMOUSEEVENT tme{ sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0 };
                 TrackMouseEvent(&tme);
-                // 装饰编辑模式：拖拽/悬停装饰，不再处理页面自身的悬停
-                if (self->decorEdit_) {
-                    if (self->decorDragIdx_ >= 0 && self->decorDragIdx_ < (int)self->decors_.size()) {
-                        RECT cr = self->clientRect();
-                        MainWindow::DecorItem& d = self->decors_[self->decorDragIdx_];
-                        d.cx = mx - self->decorGrabDx_;
-                        d.cy = my - self->decorGrabDy_;
-                        int half = d.size / 2;
-                        if (d.cx - half < cr.left) d.cx = cr.left + half;
-                        if (d.cx + half > cr.right) d.cx = cr.right - half;
-                        if (d.cy - half < cr.top) d.cy = cr.top + half;
-                        if (d.cy + half > cr.bottom) d.cy = cr.bottom - half;
-                        InvalidateRect(hwnd, nullptr, FALSE);
-                    } else {
-                        int hi = self->decorHitTest(mx, my);
-                        int ph = self->decorPaletteHit(mx, my);
-                        if (hi != self->decorHoverIdx_ || ph != self->decorPaletteHover_) {
-                            self->decorHoverIdx_ = hi;
-                            self->decorPaletteHover_ = ph;
-                            InvalidateRect(hwnd, nullptr, FALSE);
-                        }
-                    }
+                // 地图轮播：按住左右拖动时，位置跟着鼠标走
+                if (self->mapDragging_ && self->currentPage_ == PAGE_POINTS) {
+                    RECT a = self->mapDeckRect();
+                    float span = (float)(a.right - a.left) + 24.0f;
+                    float p = self->mapDragStartPos_ - (float)(mx - self->mapDragStartX_) / span;
+                    if (p < -0.18f) p = -0.18f;
+                    if (p > 1.18f) p = 1.18f;
+                    self->mapPos_ = p;
+                    InvalidateRect(hwnd, nullptr, FALSE);
                     break;
+                }
+                // 提醒中心：清单里「完成」按钮的悬停高亮
+                if (self->currentPage_ == PAGE_ALERTS) {
+                    int hb = self->alertBtnHit(mx, my);
+                    if (hb != self->alertHover_) {
+                        self->alertHover_ = hb;
+                        InvalidateRect(hwnd, nullptr, FALSE);
+                    }
                 }
                 self->onPointsMapHover(mx, my);
                 self->onRecordsHover(mx, my);
@@ -2866,25 +3334,54 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 // 物理像素 -> 逻辑坐标
                 mx = (int)(mx / self->uiScaleX_ + 0.5f);
                 my = (int)(my / self->uiScaleY_ + 0.5f);
-                // 装饰编辑模式：点色板加图案、点图案开始拖拽，其余点击不穿透到页面
-                if (self->decorEdit_) {
-                    int pick = self->decorPaletteHit(mx, my);
-                    if (pick >= 0) { self->addDecor(pick); return 0; }
-                    int idx = self->decorHitTest(mx, my);
+                // 提醒中心：点清单里的「完成」就把这条划掉，下面的行自动上移
+                if (self->currentPage_ == PAGE_ALERTS) {
+                    int idx = self->alertBtnHit(mx, my);
                     if (idx >= 0) {
-                        self->decorDragIdx_ = idx;
-                        self->decorGrabDx_ = mx - self->decors_[idx].cx;
-                        self->decorGrabDy_ = my - self->decors_[idx].cy;
-                        SetCapture(hwnd);
-                        InvalidateRect(hwnd, nullptr, FALSE);
+                        self->completeAlert(idx);
+                        return 0;
                     }
-                    return 0;
+                    // 点小贴士按钮：下方提示框显示对应明细（再点一次收起）
+                    int t = self->alertTipHit(mx, my);
+                    if (t >= 0) {
+                        self->tipFocus_ = (self->tipFocus_ == t) ? -1 : t;
+                        InvalidateRect(hwnd, nullptr, TRUE);
+                        return 0;
+                    }
                 }
                 // 点在关键词框外面：把焦点还给主窗口，占位提示恢复显示
                 if (self->recSearchEdit_ && GetFocus() == self->recSearchEdit_) {
                     bool inKw = mx >= self->recKwRect_.left && mx < self->recKwRect_.right &&
                                 my >= self->recKwRect_.top && my < self->recKwRect_.bottom;
                     if (!inKw) SetFocus(hwnd);
+                }
+                // 地图版：点箭头/圆点切图，按住地图开始拖动
+                if (self->currentPage_ == PAGE_POINTS && self->pointsMapView_) {
+                    int c = self->mapCtrlHit(mx, my);
+                    int cur = (int)(self->mapPos_ + 0.5f);
+                    if (c == 0) { self->mapGoToSlide(cur - 1); return 0; }
+                    if (c == 1) { self->mapGoToSlide(cur + 1); return 0; }
+                    if (c == 2) { self->mapGoToSlide(0); return 0; }
+                    if (c == 3) { self->mapGoToSlide(1); return 0; }
+                    // 点在点位圆点上：固定显示该点位的信息卡，不进入拖动
+                    int hitPid = self->mapHitMarker(mx, my);
+                    if (hitPid > 0) {
+                        self->mapSelPid_ = hitPid;
+                        self->hoverPid_ = hitPid;
+                        InvalidateRect(hwnd, nullptr, TRUE);
+                        return 0;
+                    }
+                    RECT a = self->mapDeckRect();
+                    if (mx >= a.left && mx < a.right && my >= a.top && my < a.bottom) {
+                        self->mapDragging_ = true;
+                        self->mapDragStartX_ = mx;
+                        self->mapDragStartPos_ = self->mapPos_;
+                        self->hoverPid_ = -1;
+                        self->mapSelPid_ = -1;        // 点空白处收起信息卡
+                        SetCapture(hwnd);
+                        InvalidateRect(hwnd, nullptr, FALSE);
+                        return 0;
+                    }
                 }
                 self->onCatsPageClick(mx, my);
                 self->onRecordsPageClick(mx, my);
@@ -2894,46 +3391,44 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             return 0;
         }
         case WM_LBUTTONUP: {
-            // 装饰拖拽结束：落位并存盘
-            if (self && self->decorDragIdx_ >= 0) {
-                self->decorDragIdx_ = -1;
+            // 松开鼠标：拖动超过一定距离就翻页，否则弹回原来那张
+            if (self && self->mapDragging_) {
+                self->mapDragging_ = false;
                 ReleaseCapture();
-                self->saveDecors();
+                float rel = self->mapPos_ - self->mapDragStartPos_;
+                int start = (int)(self->mapDragStartPos_ + 0.5f);
+                int target = start;
+                // 往左拖（rel>0，露出下一张）就前进一张；往右拖则后退一张
+                if (rel > 0.10f) target = start + 1;
+                else if (rel < -0.10f) target = start - 1;
+                self->mapGoToSlide(target);
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
         }
+        case WM_TIMER: {
+            if (self && wp == 1) self->mapAnimTick();       // 地图轮播缓动
+            return 0;
+        }
         case WM_RBUTTONDOWN: {
-            // 装饰编辑模式：右键删掉鼠标下的图案
-            if (self && self->decorEdit_) {
-                int mx = (int)(short)LOWORD(lp), my = (int)(short)HIWORD(lp);
-                mx = (int)(mx / self->uiScaleX_ + 0.5f);
-                my = (int)(my / self->uiScaleY_ + 0.5f);
-                int idx = self->decorHitTest(mx, my);
-                if (idx >= 0) self->deleteDecor(idx);
-                return 0;
-            }
             break;
         }
         case WM_MOUSEWHEEL: {
-            // 装饰编辑模式：滚轮缩放鼠标下的图案
-            if (self && self->decorEdit_) {
-                POINT pt{ (int)(short)LOWORD(lp), (int)(short)HIWORD(lp) };
-                ScreenToClient(hwnd, &pt);
-                int mx = (int)(pt.x / self->uiScaleX_ + 0.5f);
-                int my = (int)(pt.y / self->uiScaleY_ + 0.5f);
-                int idx = self->decorHitTest(mx, my);
-                if (idx < 0) idx = self->decorDragIdx_;
-                if (idx >= 0) {
-                    int step = (GET_WHEEL_DELTA_WPARAM(wp) > 0 ? 10 : -10);
-                    int& s = self->decors_[idx].size;
-                    s += step;
-                    if (s < 40) s = 40;
-                    if (s > 480) s = 480;
-                    self->decorHoverIdx_ = idx;
-                    self->saveDecors();
-                    InvalidateRect(hwnd, nullptr, TRUE);
-                }
+            // 投喂点位地图版：滚轮左右切地图
+            if (self && self->currentPage_ == PAGE_POINTS && self->pointsMapView_) {
+                int delta = GET_WHEEL_DELTA_WPARAM(wp);
+                self->mapGoToSlide((int)(self->mapPos_ + 0.5f) + (delta < 0 ? 1 : -1));
+                return 0;
+            }
+            // 提醒中心：滚轮在清单上下滑动
+            if (self && self->currentPage_ == PAGE_ALERTS) {
+                int total = (int)self->buildAlertRows().size();
+                int maxScroll = total - MainWindow::ALERT_VISIBLE;
+                if (maxScroll < 0) maxScroll = 0;
+                self->alertScroll_ += (GET_WHEEL_DELTA_WPARAM(wp) < 0 ? 1 : -1);
+                if (self->alertScroll_ > maxScroll) self->alertScroll_ = maxScroll;
+                if (self->alertScroll_ < 0) self->alertScroll_ = 0;
+                InvalidateRect(hwnd, nullptr, TRUE);
                 return 0;
             }
             // 投喂流水页：滚轮翻页
@@ -3026,12 +3521,28 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
 
             if (isNav) {
                 bool selected = (self->currentPage_ == (Page)navIdx);
-                COLORREF bg = selected ? self->clrAccent : self->clrSidebar;
-                COLORREF fg = selected ? RGB(0xFF,0xFF,0xFF) : RGB(0xE8,0xD8,0xCC);
-                HBRUSH b = CreateSolidBrush(bg);
+                int bh = dis->rcItem.bottom - dis->rcItem.top;
+                // 先按侧边栏渐层铺底（整块铺满，隐藏按钮默认底色），圆角处也不露灰
+                RECT wr; GetWindowRect(dis->hwndItem, &wr);
+                POINT p0{ wr.left, wr.top };
+                ScreenToClient(self->hwnd_, &p0);
+                int y0 = (int)(p0.y / (self->uiScaleY_ > 0.01f ? self->uiScaleY_ : 1.0f));
+                HBRUSH b = CreateSolidBrush(self->sidebarColorAt(y0 + bh / 2));
                 FillRect(dis->hDC, &dis->rcItem, b);
                 DeleteObject(b);
-                SetTextColor(dis->hDC, fg);
+                int rad = self->py(12);
+                if (selected) {
+                    // 选中：珊瑚渐变胶囊 + 顶部一层白色高光，和右侧珊瑚元素呼应
+                    self->drawGradRound(dis->hDC, dis->rcItem, self->clrAccent, RGB(0xD1, 0x84, 0x70), rad);
+                    self->fillAlpha(dis->hDC,
+                                    RECT{ dis->rcItem.left, dis->rcItem.top, dis->rcItem.right,
+                                          dis->rcItem.top + bh / 2 },
+                                    RGB(0xFF, 0xFF, 0xFF), 26, rad);
+                } else {
+                    // 未选中：一层很淡的白色半透明胶囊，让按钮“浮”在渐层上
+                    self->fillAlpha(dis->hDC, dis->rcItem, RGB(0xFF, 0xFF, 0xFF), 12, rad);
+                }
+                SetTextColor(dis->hDC, selected ? RGB(0xFF, 0xFF, 0xFF) : RGB(0xE8, 0xD8, 0xCC));
                 SetBkMode(dis->hDC, TRANSPARENT);
                 HFONT hf = CreateFontW(self->py(15), 0, 0, 0, selected ? FW_BOLD : FW_NORMAL,
                     FALSE, FALSE, FALSE, DEFAULT_CHARSET,
@@ -3267,89 +3778,31 @@ void MainWindow::drawDeco(HDC hdc, int idx, int cx, int cy, int size, COLORREF t
                   0, 0, (int)bw, (int)bh, Gdiplus::UnitPixel, &attr);
 }
 
-// ---- 装饰布局：位置存 data/装饰布局.csv，可在「装饰」模式里手动拖拽 ----
+// ---- 装饰布局：位置按页面比例存 data/decor_layout.csv，可手动拖拽 ----
 RECT MainWindow::decorRect(const DecorItem& d) const {
-    int w = d.size, h = d.size;
+    RECT cr = clientRect();
+    int w = (int)(d.fs * cr.bottom + 0.5f), h = w;
     if (d.asset >= 0 && d.asset < (int)decoCut_.size() && decoCut_[d.asset]) {
         Bitmap* b = decoCut_[d.asset];
         float bw = (float)b->GetWidth(), bh = (float)b->GetHeight();
         if (bw > 0 && bh > 0) {
-            float s = (float)d.size / max(bw, bh);
+            float s = (float)w / max(bw, bh);
             w = (int)(bw * s + 0.5f);
             h = (int)(bh * s + 0.5f);
         }
     }
-    int l = d.cx - w / 2, t = d.cy - h / 2;
+    int cx = (int)(d.fx * cr.right + 0.5f);
+    int cy = (int)(d.fy * cr.bottom + 0.5f);
+    int l = cx - w / 2, t = cy - h / 2;
     return RECT{ l, t, l + w, t + h };
-}
-
-int MainWindow::decorHitTest(int x, int y) const {
-    // 后画的在上层，从后往前找
-    for (int i = (int)decors_.size() - 1; i >= 0; --i) {
-        if (decors_[i].page != (int)currentPage_) continue;
-        RECT r = decorRect(decors_[i]);
-        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return i;
-    }
-    return -1;
-}
-
-RECT MainWindow::decorPalettePanel(const RECT& rc) const {
-    int n = (int)decoCut_.size();
-    if (n <= 0) n = 1;
-    int thumb = 44, gap = 8, pad = 10;
-    int w = n * thumb + (n - 1) * gap + pad * 2;
-    int right = rc.right - 10, left = right - w;
-    int top = rc.top + 8;
-    return RECT{ left, top, right, top + thumb + pad * 2 };
-}
-
-RECT MainWindow::decorPaletteThumb(const RECT& rc, int i) const {
-    RECT p = decorPalettePanel(rc);
-    int thumb = 44, gap = 8, pad = 10;
-    int l = p.left + pad + i * (thumb + gap);
-    int t = p.top + pad;
-    return RECT{ l, t, l + thumb, t + thumb };
-}
-
-int MainWindow::decorPaletteHit(int x, int y) const {
-    if (decoCut_.empty()) return -1;
-    RECT rc = contentRect();
-    for (int i = 0; i < (int)decoCut_.size(); ++i) {
-        RECT r = decorPaletteThumb(rc, i);
-        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return i;
-    }
-    return -1;
-}
-
-void MainWindow::addDecor(int asset) {
-    RECT rc = contentRect();
-    DecorItem d;
-    d.page = (int)currentPage_;
-    d.asset = asset;
-    d.cx = (rc.left + rc.right) / 2;
-    d.cy = (rc.top + rc.bottom) / 2;
-    d.size = 140;
-    decors_.push_back(d);
-    decorHoverIdx_ = (int)decors_.size() - 1;
-    decorDragIdx_ = decorHoverIdx_;              // 加完直接可以拖着走
-    decorGrabDx_ = 0;
-    decorGrabDy_ = 0;
-    saveDecors();
-    InvalidateRect(hwnd_, nullptr, TRUE);
-}
-
-void MainWindow::deleteDecor(int idx) {
-    if (idx < 0 || idx >= (int)decors_.size()) return;
-    decors_.erase(decors_.begin() + idx);
-    decorDragIdx_ = -1;
-    decorHoverIdx_ = -1;
-    saveDecors();
-    InvalidateRect(hwnd_, nullptr, TRUE);
 }
 
 void MainWindow::loadDecors() {
     const char* path = "data/decor_layout.csv";
     std::ifstream fin(path, std::ios::binary);
+    RECT cr = clientRect();
+    int W = max(1, (int)cr.right), H = max(1, (int)cr.bottom);
+    bool v2 = false;
     if (fin) {
         std::string line;
         while (std::getline(fin, line)) {
@@ -3357,33 +3810,52 @@ void MainWindow::loadDecors() {
             if (line.size() >= 3 && (unsigned char)line[0] == 0xEF &&
                 (unsigned char)line[1] == 0xBB && (unsigned char)line[2] == 0xBF)
                 line.erase(0, 3);
-            if (line.empty() || line[0] == '#') continue;
+            if (line.empty()) continue;
+            if (line[0] == '#') {
+                if (line.find("#v2") != std::string::npos) v2 = true;
+                continue;
+            }
             for (auto& c : line) if (c == ',') c = ' ';
             std::istringstream ss(line);
+            int page = 0, asset = 0, a = 0, b = 0, s = 0;
+            if (!(ss >> page >> asset >> a >> b >> s)) continue;
+            if (page < 0 || page >= PAGE_COUNT) continue;
             DecorItem d;
-            if (ss >> d.page >> d.asset >> d.cx >> d.cy >> d.size) {
-                if (d.page < 0 || d.page >= PAGE_COUNT) continue;
-                if (d.size < 20) d.size = 20;
-                if (d.size > 600) d.size = 600;
-                decors_.push_back(d);
+            d.page = page;
+            d.asset = asset;
+            if (v2) {
+                // 千分比：x/宽, y/高, 大小/高
+                d.fx = a / 1000.0f;
+                d.fy = b / 1000.0f;
+                d.fs = max(20, s) / 1000.0f;
+            } else {
+                // 旧版存的是绝对逻辑坐标，按当前窗口换成比例（视觉位置不变）
+                d.fx = (float)a / W;
+                d.fy = (float)b / H;
+                d.fs = (float)max(20, s) / H;
             }
+            d.fx = min(1.0f, max(0.0f, d.fx));
+            d.fy = min(1.0f, max(0.0f, d.fy));
+            d.fs = min(1.0f, max(0.02f, d.fs));
+            decors_.push_back(d);
         }
+        if (!v2 && !decors_.empty()) saveDecors();   // 顺手升级成新格式
     } else {
         // 首次运行：默认每页一张，放在侧边栏导航下方的空白处
         const int assetOf[PAGE_COUNT] = { 2, 5, 6, 0, 1, 3 };
         const int sizeOf[PAGE_COUNT]  = { 156, 156, 146, 156, 132, 156 };
-        RECT cr = clientRect();
         const int navBottom = 406;
-        int avail = cr.bottom - navBottom - 16;
+        int avail = H - navBottom - 16;
         for (int p = 0; p < PAGE_COUNT; ++p) {
             DecorItem d;
             d.page = p;
             d.asset = assetOf[p];
-            d.size = sizeOf[p];
-            if (d.size > avail) d.size = avail;
-            if (d.size > sidebarW_ - 20) d.size = sidebarW_ - 20;
-            d.cx = sidebarW_ / 2;
-            d.cy = navBottom + avail / 2;
+            int s = sizeOf[p];
+            if (s > avail) s = avail;
+            if (s > sidebarW_ - 20) s = sidebarW_ - 20;
+            d.fs = (float)s / H;
+            d.fx = (sidebarW_ / 2.0f) / W;
+            d.fy = (float)(navBottom + avail / 2) / H;
             decors_.push_back(d);
         }
         saveDecors();
@@ -3394,23 +3866,16 @@ void MainWindow::loadDecors() {
 void MainWindow::saveDecors() {
     std::ofstream fout("data/decor_layout.csv", std::ios::binary);
     if (!fout) return;
-    for (const auto& d : decors_)
-        fout << d.page << ',' << d.asset << ',' << d.cx << ',' << d.cy << ',' << d.size << "\n";
+    fout << "#v2 page,asset,fx,fy,fs(千分比，相对客户区宽/高)\n";
+    for (const auto& d : decors_) {
+        int a = (int)(d.fx * 1000.0f + 0.5f);
+        int b = (int)(d.fy * 1000.0f + 0.5f);
+        int s = (int)(d.fs * 1000.0f + 0.5f);
+        fout << d.page << ',' << d.asset << ',' << a << ',' << b << ',' << s << "\n";
+    }
 }
 
-void MainWindow::setDecorEdit(bool on) {
-    decorEdit_ = on;
-    decorDragIdx_ = -1;
-    decorHoverIdx_ = -1;
-    if (actionBtns_[6])
-        SetWindowTextW(actionBtns_[6], on ? L"✔ 完成装饰" : L"🎨 装饰");
-    if (!on) saveDecors();
-    setStatus(on ? L"🎨 装饰模式：拖动移动 · 滚轮缩放 · 右键删除 · 点右上图案添加"
-                : L"✅ 装饰布局已保存");
-    InvalidateRect(hwnd_, nullptr, TRUE);
-}
-
-// 画当前页的装饰：保留原色，位置/大小来自 decors_（可在装饰模式里拖拽）
+// 画当前页的装饰：保留原色，位置/大小来自 decors_（比例值，随窗口等比缩放）
 void MainWindow::drawPageDecos(HDC hdc, RECT rc) {
     if (!imagesLoaded_) loadImages();
     if (decoCut_.size() < 8) return;
@@ -3419,47 +3884,16 @@ void MainWindow::drawPageDecos(HDC hdc, RECT rc) {
     for (const auto& d : decors_) {
         if (d.page != (int)currentPage_) continue;
         RECT r = decorRect(d);
-        // 底下垫一块米色圆角小卡：深色侧边栏上图案原色也清楚，浅色区域几乎看不出
-        int pad = 8;
-        drawRoundRect(hdc, RECT{ r.left - pad, r.top - pad, r.right + pad, r.bottom + pad },
-                      clrCardBg, RGB(0xE6, 0xD2, 0xC2), 16);
-        drawDeco(hdc, d.asset, d.cx, d.cy, d.size, RGB(255, 255, 255), 1.0f);
+        // 只有压到深色侧边栏时才垫米色小卡；放在浅色内容区就不加框，避免出现多余的方框
+        if (r.left < sidebarW_) {
+            int pad = 8;
+            drawRoundRect(hdc, RECT{ r.left - pad, r.top - pad, r.right + pad, r.bottom + pad },
+                          clrCardBg, RGB(0xE6, 0xD2, 0xC2), 16);
+        }
+        int dcx = (r.left + r.right) / 2, dcy = (r.top + r.bottom) / 2;
+        int dsz = max(r.right - r.left, r.bottom - r.top);   // 比例换算后的实际大小
+        drawDeco(hdc, d.asset, dcx, dcy, dsz, RGB(255, 255, 255), 1.0f);
     }
-
-    if (!decorEdit_) return;
-
-    // ---- 编辑态：色板 + 选中虚框 + 操作提示 ----
-    HPEN pen = CreatePen(PS_DOT, 1, clrAccentDk);
-    HPEN oldPen = (HPEN)SelectObject(hdc, pen);
-    HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-    for (const auto& d : decors_) {
-        if (d.page != (int)currentPage_) continue;
-        RECT r = decorRect(d);
-        InflateRect(&r, 6, 6);
-        Rectangle(hdc, r.left, r.top, r.right, r.bottom);
-    }
-    SelectObject(hdc, oldBrush);
-    SelectObject(hdc, oldPen);
-    DeleteObject(pen);
-
-    // 色板：右上角一排图案，点一下就在页面中央加一个
-    RECT panel = decorPalettePanel(rc);
-    drawRoundRect(hdc, panel, RGB(0xFF, 0xFB, 0xF6), clrAccent, 12);
-    for (int i = 0; i < (int)decoCut_.size(); ++i) {
-        RECT t = decorPaletteThumb(rc, i);
-        bool hover = (decorPaletteHover_ == i);
-        drawRoundRect(hdc, t, hover ? RGB(0xFB, 0xE6, 0xDE) : clrCardBg,
-                      RGB(0xE6, 0xD2, 0xC2), 8);
-        drawDeco(hdc, i, (t.left + t.right) / 2, (t.top + t.bottom) / 2, 36,
-                 RGB(255, 255, 255), 1.0f);
-    }
-
-    // 左上角提示条（放右上色板旁边，不压页面底部内容）
-    RECT hint{ rc.left + 10, rc.top + 8, rc.left + 452, rc.top + 40 };
-    drawRoundRect(hdc, hint, clrSidebar, clrSidebar, 12);
-    drawText(hdc, RECT{ hint.left + 14, hint.top, hint.right - 10, hint.bottom },
-             L"🎨 拖动移动 · 滚轮缩放 · 右键删除 · 点右上图案添加",
-             RGB(0xF6, 0xE6, 0xDA), 12, false, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 }
 
 void MainWindow::drawImage(HDC hdc, const wstring& path, RECT rc, int alpha) {

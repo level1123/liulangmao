@@ -20,7 +20,8 @@ static int daysSinceEpoch(const string& date) {
     return (int)std::mktime(&t) / 86400;
 }
 
-vector<string> NotificationEngine::generate(const string& today) const {
+vector<string> NotificationEngine::generate(const string& today,
+                                            const Repository<Cat>& cats) const {
     vector<string> msgs;
     int todayDays = daysSinceEpoch(today);
 
@@ -42,7 +43,14 @@ vector<string> NotificationEngine::generate(const string& today) const {
             }
         }
     }
+    // 规则③：猫咪健康异常（虚弱/受伤/生病）提醒跟进
+    for (const auto& c : cats.all()) {
+        if (c->health() == Cat::HEALTHY) continue;
+        msgs.push_back("🩺 猫咪「" + c->name() + "」目前" + Cat::healthText(c->health())
+            + "，负责志愿者 " + c->volunteer() + "，请及时跟进。");
+    }
     if (msgs.empty())
         msgs.push_back("✅ 一切正常：所有点位库存充足、投喂及时，谢谢爱心志愿者们！");
+    if ((int)msgs.size() > MAX_ALERTS) msgs.resize(MAX_ALERTS);
     return msgs;
 }
