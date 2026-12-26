@@ -8,6 +8,24 @@
 #include <iostream>
 
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
+    // 自动切换工作目录到 exe 所在目录的上级（exe 在 bin\，数据在项目根的 data\）
+    // 解决双击 bin\StrayCatFeeding.exe 时找不到 data/图片/ 的问题
+    {
+        wchar_t exePath[MAX_PATH] = {0};
+        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        // 去掉文件名，得到 exe 所在目录（bin\）
+        wchar_t* p = wcsrchr(exePath, L'\\');
+        if (p) {
+            *p = L'\0';   // 现在 exePath = "...\bin"
+            // 再去掉最后一段（bin），得到项目根目录
+            wchar_t* p2 = wcsrchr(exePath, L'\\');
+            if (p2) {
+                *p2 = L'\0';   // 现在 exePath = 项目根目录
+                SetCurrentDirectoryW(exePath);
+            }
+        }
+    }
+
     // 启动时加载数据（文件不存在则自动创建演示数据）
     AppController app;
     try {
