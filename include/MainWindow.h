@@ -3,6 +3,7 @@
 
 #include "AppController.h"
 #include <windows.h>
+#include <gdiplus.h>
 #include <string>
 #include <vector>
 
@@ -146,6 +147,16 @@ private:
     void drawHeart(HDC hdc, int x, int y, int size, COLORREF color);
     void drawText(HDC hdc, const RECT& rc, const std::wstring& text,
                   COLORREF color, int fontSize, bool bold, UINT format);
+
+    // ---- 图片加载与绘制 ----
+    bool loadImages();                              // 启动时加载所有图片
+    void drawImage(HDC hdc, const std::wstring& path, RECT rc, int alpha = 255);
+    void drawImageByIdx(HDC hdc, int idx, RECT rc);  // 按缓存索引绘制
+
+    std::vector<Gdiplus::Bitmap*> catPhotos_;   // 猫咪照片缓存
+    Gdiplus::Bitmap* bowlImg_ = nullptr;        // 猫碗图
+    Gdiplus::Bitmap* pawImg_  = nullptr;        // 装饰元素
+    bool imagesLoaded_ = false;
 };
 
 #endif // MAIN_WINDOW_H

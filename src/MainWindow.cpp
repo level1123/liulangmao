@@ -8,8 +8,17 @@
 #include <math.h>
 
 #pragma comment(lib, "msimg32.lib")   // GradientFill / AlphaBlend
+#pragma comment(lib, "gdiplus.lib")
 
 using namespace std;
+using namespace Gdiplus;
+
+// GDI+ 初始化令牌
+static ULONG_PTR g_gdiplusToken = 0;
+struct GdiplusInit {
+    GdiplusInit() { GdiplusStartup(&g_gdiplusToken, &Gdiplus::GdiplusStartupInput(), nullptr); }
+    ~GdiplusInit() { if (g_gdiplusToken) GdiplusShutdown(g_gdiplusToken); }
+} static_gdiplus_init;
 
 static MainWindow* g_self = nullptr;
 
@@ -36,7 +45,7 @@ static ModalCtx g_ctx;
 static LRESULT CALLBACK ModalWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_CLOSE: {
-            // 关键修复：点 X 只关弹窗，绝不 PostQuitMessage
+            // 点 X 只关弹窗，绝不 PostQuitMessage（避免退出主程序）
             g_ctx.ok = false;
             DestroyWindow(hwnd);
             return 0;
@@ -58,10 +67,15 @@ static LRESULT CALLBACK ModalWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 g_ctx.ok = true;
                 DestroyWindow(hwnd);
             } else if (id == IDCANCEL) {
-                // 关键修复：取消只关弹窗
                 g_ctx.ok = false;
                 DestroyWindow(hwnd);
             }
+            return 0;
+        }
+        case WM_DESTROY: {
+            // 关键：弹窗销毁后清空 g_ctx.hwnd，让模态循环退出
+            // 但绝不 PostQuitMessage（否则会退出主程序）
+            g_ctx.hwnd = nullptr;
             return 0;
         }
     }
@@ -133,9 +147,11 @@ static vector<wstring> modalInput(HINSTANCE hInst, HWND parent,
 
     EnableWindow(parent, FALSE);
 
-    // 模态消息循环：只处理弹窗消息，父窗口消息被禁用
+    // 模态消息循环：关键修复——
+    // 退出条件是 g_ctx.hwnd == nullptr（弹窗 WM_DESTROY 时设置），
+    // 而不是 GetMessageW 返回 0（那会收到主程序的 WM_QUIT 导致退出）
     MSG msg;
-    while (IsWindow(hwnd) && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    while (g_ctx.hwnd != nullptr && GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (!IsDialogMessageW(hwnd, &msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -144,6 +160,9 @@ static vector<wstring> modalInput(HINSTANCE hInst, HWND parent,
 
     EnableWindow(parent, TRUE);
     SetForegroundWindow(parent);
+    // 关键：弹窗关闭后强制重绘主窗口，避免出现"空白"
+    InvalidateRect(parent, nullptr, TRUE);
+    UpdateWindow(parent);
 
     if (g_ctx.ok) return g_ctx.results;
     return {};
@@ -205,6 +224,7 @@ bool MainWindow::create() {
     if (!hwnd_) return false;
 
     buildUI();
+    loadImages();   // 加载猫咪照片与装饰图
     ShowWindow(hwnd_, SW_SHOW);
     UpdateWindow(hwnd_);
     return true;
@@ -567,7 +587,7 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
              clrTextLt, 13, false, DT_LEFT | DT_VCENTER);
 }
 
-// 猫咪页：卡片网格（每只猫一张卡）
+// 猫咪页：卡片网格（每只猫一张卡，含照片）
 void MainWindow::drawCatsPage(HDC hdc, RECT rc) {
     auto& cats = app_.cats().all();
     int contentX = sidebarW_;
@@ -575,9 +595,9 @@ void MainWindow::drawCatsPage(HDC hdc, RECT rc) {
     int contentW = rc.right - contentX;
     int contentH = rc.bottom - contentY - toolBarH_ - statusBarH_;
 
-    // 2 列 × N 行卡片
+    // 2 列 × N 行卡片（加大高度以容纳照片）
     int cardW = (contentW - margin_ * 3) / 2;
-    int cardH = 110;
+    int cardH = 130;
 
     int idx = 0;
     for (const auto& c : cats) {
@@ -600,19 +620,31 @@ void MainWindow::drawCatsPage(HDC hdc, RECT rc) {
         FillRect(hdc, &bar, bb);
         DeleteObject(bb);
 
-        // 猫爪装饰
-        drawCatPaw(hdc, cr.left + 35, cr.top + 30, 18, clrAccent);
+        // 左侧照片区域（90x90 圆角）
+        RECT photoRc;
+        photoRc.left   = cr.left + 12;
+        photoRc.top    = cr.top + 15;
+        photoRc.right  = photoRc.left + 90;
+        photoRc.bottom = photoRc.top + 90;
+        // 画照片底框
+        HBRUSH pb = CreateSolidBrush(clrCardBg);
+        FillRect(hdc, &photoRc, pb);
+        DeleteObject(pb);
+        // 绘制猫咪照片（idx 对应照片缓存）
+        drawImageByIdx(hdc, idx, photoRc);
 
         // 昵称（粗体）
-        RECT nr = cr; nr.left += 60; nr.top += 12; nr.right -= 15;
+        RECT nr; nr.left = photoRc.right + 12; nr.top = cr.top + 15;
+        nr.right = cr.right - 15; nr.bottom = nr.top + 26;
         drawText(hdc, nr, widen(c->name()), clrText, 18, true, DT_LEFT | DT_TOP);
 
         // 详情
-        RECT dr = cr; dr.left += 60; dr.top += 42; dr.right -= 15; dr.bottom -= 10;
+        RECT dr; dr.left = nr.left; dr.top = nr.bottom + 4;
+        dr.right = cr.right - 15; dr.bottom = cr.bottom - 12;
         wstring info = widen(c->furColor()) + L" · " + widen(c->gender())
                      + L" · " + widen(Cat::healthText(c->health()))
                      + L" · " + (c->sterilized() ? L"已绝育" : L"未绝育");
-        if (!c->note().empty()) info += L"\n备注：" + widen(c->note());
+        if (!c->note().empty()) info += L"\n" + widen(c->note());
         drawText(hdc, dr, info, clrTextLt, 12, false, DT_LEFT | DT_TOP | DT_WORDBREAK);
 
         ++idx;
@@ -1106,4 +1138,65 @@ int MainWindow::messageLoop() {
         DispatchMessageW(&msg);
     }
     return (int)msg.wParam;
+}
+
+// ------------------------------------------------------------
+// 图片加载与绘制
+// ------------------------------------------------------------
+bool MainWindow::loadImages() {
+    if (imagesLoaded_) return true;
+
+    wstring base = L"data/图片/小猫/";
+    // 8 张猫咪照片（对应 8 只猫）
+    vector<wstring> catFiles = {
+        L"huaban-3032465140.jpg",   // 橘胖（虎斑加白）
+        L"huaban-4369975109.jpg",   // 墨墨（纯黑）
+        L"huaban-5571918750.png",   // 三花
+        L"huaban-6652855640.jpg",   // 大橘
+        L"huaban-6941861002.jpg",   // 小白
+        L"huaban-7032976142.jpg",   // 狸花
+        L"huaban-7052091256.jpg",   // 咪咪
+        L"huaban-7258079228.png",   // 小虎
+    };
+    for (const auto& f : catFiles) {
+        Bitmap* b = new Bitmap((base + f).c_str());
+        if (b && b->GetLastStatus() == Ok) catPhotos_.push_back(b);
+        else { delete b; catPhotos_.push_back(nullptr); }
+    }
+
+    // 猫碗图
+    bowlImg_ = new Bitmap(L"data/图片/碗/huaban-1229404169.png");
+    if (bowlImg_->GetLastStatus() != Ok) { delete bowlImg_; bowlImg_ = nullptr; }
+
+    // 装饰元素（卡通猫）
+    pawImg_ = new Bitmap(L"data/图片/图案元素/huaban-1951493097.png");
+    if (pawImg_->GetLastStatus() != Ok) { delete pawImg_; pawImg_ = nullptr; }
+
+    imagesLoaded_ = true;
+    return true;
+}
+
+void MainWindow::drawImage(HDC hdc, const wstring& path, RECT rc, int alpha) {
+    (void)hdc; (void)path; (void)rc; (void)alpha;
+}
+
+void MainWindow::drawImageByIdx(HDC hdc, int idx, RECT rc) {
+    if (!imagesLoaded_) loadImages();
+    if (idx < 0 || idx >= (int)catPhotos_.size()) return;
+    Bitmap* bmp = catPhotos_[idx];
+    if (!bmp) return;
+
+    Graphics g(hdc);
+    g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+    // 等比缩放绘制到 rc
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    int bw = bmp->GetWidth();
+    int bh = bmp->GetHeight();
+    double scale = min((double)w / bw, (double)h / bh);
+    int dw = (int)(bw * scale);
+    int dh = (int)(bh * scale);
+    int dx = rc.left + (w - dw) / 2;
+    int dy = rc.top + (h - dh) / 2;
+    g.DrawImage(bmp, dx, dy, dw, dh);
 }

@@ -163,13 +163,25 @@ void AppController::seedDemoData() {
     points_.clear();
     records_.clear();
 
+    // ---- 8 只猫咪档案 ----
     cats_.add(make_shared<Cat>(0, "橘胖", "橘白相间", "公",
-        Cat::HEALTHY, true, "3号宿舍楼下", "林小满", "亲人，会翻肚皮"));
-    cats_.add(make_shared<Cat>(0, "墨墨", "纯黑", "母",
-        Cat::WEAK, false, "图书馆侧门", "周子昂", "胆小，需循序渐进"));
+        Cat::HEALTHY, true, "3号宿舍楼下", "林小满", "亲人，会翻肚皮，虎斑加白"));
+    cats_.add(make_shared<Cat>(0, "墨墨", "纯黑短毛", "母",
+        Cat::WEAK, false, "图书馆侧门", "周子昂", "胆小，需循序渐进，玄猫"));
     cats_.add(make_shared<Cat>(0, "三花", "三花色", "母",
-        Cat::HEALTHY, true, "食堂后巷", "林小满", "已确认有孕反？待复查"));
+        Cat::HEALTHY, true, "食堂后巷", "林小满", "已绝育，亲人，三花母猫"));
+    cats_.add(make_shared<Cat>(0, "大橘", "橘色虎斑", "公",
+        Cat::HEALTHY, false, "一教楼前草坪", "周子昂", "体型壮硕，橘猫"));
+    cats_.add(make_shared<Cat>(0, "小白", "纯白长毛", "母",
+        Cat::INJURED, false, "女生宿舍区", "陈安乐", "左前爪受伤已包扎，临清狮子猫"));
+    cats_.add(make_shared<Cat>(0, "狸花", "狸花纹", "公",
+        Cat::HEALTHY, true, "二教走廊", "林小满", "机警，中华田园狸花猫"));
+    cats_.add(make_shared<Cat>(0, "咪咪", "灰白双色", "母",
+        Cat::SICK, false, "操场看台", "陈安乐", "感冒流涕，已喂药，英短串"));
+    cats_.add(make_shared<Cat>(0, "小虎", "虎斑加白", "公",
+        Cat::HEALTHY, false, "图书馆后门", "周子昂", "年轻公猫，活泼，美短串"));
 
+    // ---- 8 个投喂点位 ----
     string today = todayString();
     auto p1 = make_shared<FeedingPoint>(0, "3号宿舍楼下", "宿舍区东侧花坛石凳旁",
         "成猫粮", 850, 1000, 24, FeedingPoint::LOW, "林小满", "2026-12-24");
@@ -177,13 +189,55 @@ void AppController::seedDemoData() {
         "幼猫粮", 120, 800, 12, FeedingPoint::MEDIUM, "周子昂", today);
     auto p3 = make_shared<FeedingPoint>(0, "食堂后巷", "垃圾桶旁靠墙",
         "成猫粮", 60, 500, 24, FeedingPoint::HIGH, "陈安乐", "2026-12-20");
+    auto p4 = make_shared<FeedingPoint>(0, "一教楼前", "草坪边长椅下",
+        "成猫粮", 600, 1000, 24, FeedingPoint::LOW, "周子昂", today);
+    auto p5 = make_shared<FeedingPoint>(0, "女生宿舍区", "10栋门口花台",
+        "幼猫粮", 350, 600, 12, FeedingPoint::MEDIUM, "陈安乐", "2026-12-25");
+    auto p6 = make_shared<FeedingPoint>(0, "二教走廊", "走廊转角猫窝",
+        "成猫粮", 480, 800, 48, FeedingPoint::LOW, "林小满", "2026-12-23");
+    auto p7 = make_shared<FeedingPoint>(0, "操场看台", "北看台第二排",
+        "冻干零食", 80, 300, 24, FeedingPoint::MEDIUM, "陈安乐", today);
+    auto p8 = make_shared<FeedingPoint>(0, "图书馆后门", "后勤仓库旁",
+        "成猫粮", 220, 800, 24, FeedingPoint::LOW, "周子昂", "2026-12-22");
 
     int id1 = points_.add(p1);
     int id2 = points_.add(p2);
-    points_.add(p3);
+    int id3 = points_.add(p3);
+    int id4 = points_.add(p4);
+    int id5 = points_.add(p5);
+    int id6 = points_.add(p6);
+    int id7 = points_.add(p7);
+    int id8 = points_.add(p8);
 
+    // ---- 15 条投喂记录 ----
     records_.add(make_shared<FeedingRecord>(0, id1, "3号宿舍楼下",
         "林小满", 150, today + " 08:12", "橘胖", "食欲良好"));
     records_.add(make_shared<FeedingRecord>(0, id2, "图书馆侧门",
         "周子昂", 80, today + " 18:40", "墨墨", "躲在窝里"));
+    records_.add(make_shared<FeedingRecord>(0, id4, "一教楼前",
+        "周子昂", 200, today + " 07:30", "大橘", "吃了很多"));
+    records_.add(make_shared<FeedingRecord>(0, id7, "操场看台",
+        "陈安乐", 50, today + " 17:20", "咪咪", "精神好转"));
+    records_.add(make_shared<FeedingRecord>(0, id1, "3号宿舍楼下",
+        "林小满", 120, "2026-12-25 19:00", "橘胖", "带了罐头"));
+    records_.add(make_shared<FeedingRecord>(0, id3, "食堂后巷",
+        "陈安乐", 100, "2026-12-25 12:30", "三花", "三花怀孕需加强营养"));
+    records_.add(make_shared<FeedingRecord>(0, id5, "女生宿舍区",
+        "陈安乐", 90, "2026-12-25 18:00", "小白", "伤口换药"));
+    records_.add(make_shared<FeedingRecord>(0, id6, "二教走廊",
+        "林小满", 150, "2026-12-24 12:00", "狸花", "狸花很警惕"));
+    records_.add(make_shared<FeedingRecord>(0, id8, "图书馆后门",
+        "周子昂", 100, "2026-12-24 18:30", "小虎", "小虎活泼好动"));
+    records_.add(make_shared<FeedingRecord>(0, id2, "图书馆侧门",
+        "周子昂", 80, "2026-12-24 19:00", "墨墨", "墨墨开始亲人了"));
+    records_.add(make_shared<FeedingRecord>(0, id4, "一教楼前",
+        "林小满", 180, "2026-12-23 08:00", "大橘", "大橘带了朋友来"));
+    records_.add(make_shared<FeedingRecord>(0, id7, "操场看台",
+        "陈安乐", 60, "2026-12-23 17:00", "咪咪", "咪咪还在咳嗽"));
+    records_.add(make_shared<FeedingRecord>(0, id1, "3号宿舍楼下",
+        "林小满", 150, "2026-12-22 08:00", "橘胖", "常规投喂"));
+    records_.add(make_shared<FeedingRecord>(0, id3, "食堂后巷",
+        "陈安乐", 100, "2026-12-22 12:00", "三花", "常规投喂"));
+    records_.add(make_shared<FeedingRecord>(0, id6, "二教走廊",
+        "林小满", 150, "2026-12-21 12:00", "狸花", "常规投喂"));
 }
