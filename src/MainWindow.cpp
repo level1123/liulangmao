@@ -152,6 +152,12 @@ static vector<wstring> modalInput(HINSTANCE hInst, HWND parent,
     // 而不是 GetMessageW 返回 0（那会收到主程序的 WM_QUIT 导致退出）
     MSG msg;
     while (g_ctx.hwnd != nullptr && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        // 发往父窗口的消息（如 WM_PAINT）要正常派发，不能被模态循环吞掉
+        if (msg.hwnd != hwnd) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+            continue;
+        }
         if (!IsDialogMessageW(hwnd, &msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -1117,14 +1123,7 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 SelectObject(hdc, old);
                 DeleteObject(hf);
             }
-            // 返回 0：告诉系统"我擦除了侧边栏，但主内容区需要 WM_PAINT"
-            // 关键：只擦除侧边栏对应的无效区域，避免覆盖主内容
-            RECT invalidate;
-            invalidate.left = self ? self->sidebarW_ : 180;
-            invalidate.top = 0;
-            invalidate.right = rc.right;
-            invalidate.bottom = rc.bottom;
-            InvalidateRect(hwnd, &invalidate, FALSE);
+            // 返回 1 表示已擦除背景；WM_PAINT 会接着画内容区（标题栏/卡片/列表）
             return 1;
         }
         case WM_PAINT: {
