@@ -1,0 +1,23 @@
+# 编译产物
+bin/
+*.exe
+*.obj
+*.o
+*.ilk
+*.pdb
+*.exp
+*.lib
+
+# 数据目录（运行时自动生成，可保留作演示）
+data/
+
+# Visual Studio
+.vs/
+*.user
+x64/
+Debug/
+Release/
+
+# 临时文件
+*.tmp
+*.log
