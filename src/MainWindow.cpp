@@ -145,8 +145,10 @@ static vector<wstring> modalInput(HINSTANCE hInst, HWND parent,
     int py = (pr.top + pr.bottom - (wr.bottom - wr.top)) / 2;
     SetWindowPos(hwnd, nullptr, px, py, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
 
-    // 不调用 EnableWindow(parent, FALSE) —— 否则主窗口禁用后不重绘导致空白
-    // 靠模态循环拦截消息实现模态效果，主窗口保持启用状态正常接收 WM_PAINT
+    // 关键：弹窗打开前先强制重绘父窗口（确保内容已在屏幕上）
+    // 然后再禁用父窗口（禁用后不发 WM_PAINT，但内容已在屏幕上保持）
+    RedrawWindow(parent, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE | RDW_ALLCHILDREN);
+    EnableWindow(parent, FALSE);
 
     // 模态消息循环：关键修复——
     // 退出条件是 g_ctx.hwnd == nullptr（弹窗 WM_DESTROY 时设置），
@@ -165,8 +167,9 @@ static vector<wstring> modalInput(HINSTANCE hInst, HWND parent,
         }
     }
 
+    EnableWindow(parent, TRUE);
     SetForegroundWindow(parent);
-    // 弹窗关闭后强制重绘主窗口（主窗口始终启用，不会空白）
+    // 弹窗关闭后强制重绘主窗口
     RedrawWindow(parent, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE | RDW_ALLCHILDREN);
 
     if (g_ctx.ok) return g_ctx.results;
