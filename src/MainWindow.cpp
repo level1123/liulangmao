@@ -145,7 +145,8 @@ static vector<wstring> modalInput(HINSTANCE hInst, HWND parent,
     int py = (pr.top + pr.bottom - (wr.bottom - wr.top)) / 2;
     SetWindowPos(hwnd, nullptr, px, py, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
 
-    EnableWindow(parent, FALSE);
+    // 不调用 EnableWindow(parent, FALSE) —— 否则主窗口禁用后不重绘导致空白
+    // 靠模态循环拦截消息实现模态效果，主窗口保持启用状态正常接收 WM_PAINT
 
     // 模态消息循环：关键修复——
     // 退出条件是 g_ctx.hwnd == nullptr（弹窗 WM_DESTROY 时设置），
@@ -164,17 +165,9 @@ static vector<wstring> modalInput(HINSTANCE hInst, HWND parent,
         }
     }
 
-    EnableWindow(parent, TRUE);
     SetForegroundWindow(parent);
-    // 关键：弹窗关闭后强制重绘主窗口，避免出现"空白"
-    // 1. 先强制重绘
+    // 弹窗关闭后强制重绘主窗口（主窗口始终启用，不会空白）
     RedrawWindow(parent, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE | RDW_ALLCHILDREN);
-    // 2. 再强制泵出所有待处理消息（包括 WM_PAINT）
-    MSG pump;
-    while (PeekMessageW(&pump, parent, 0, 0, PM_REMOVE)) {
-        TranslateMessage(&pump);
-        DispatchMessageW(&pump);
-    }
 
     if (g_ctx.ok) return g_ctx.results;
     return {};
