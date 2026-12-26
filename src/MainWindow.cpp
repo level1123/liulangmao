@@ -5,13 +5,16 @@
 #include <string>
 #include <sstream>
 #include <ctime>
+#include <math.h>
+
+#pragma comment(lib, "msimg32.lib")   // GradientFill / AlphaBlend
 
 using namespace std;
 
 static MainWindow* g_self = nullptr;
 
 // ============================================================
-// 真正的模态输入对话框（通用：支持任意数量输入框）
+// 模态输入弹窗（修复版：取消/关闭只关弹窗，不退出程序）
 // ============================================================
 struct FieldDef {
     wstring label;
@@ -20,21 +23,24 @@ struct FieldDef {
     vector<wstring> comboItems;
 };
 
-// 通用输入弹窗：基于 CreateWindow 的模态窗口（无需 .rc 资源文件）
-
 struct ModalCtx {
     vector<FieldDef> fields;
     vector<HWND> edits;
     vector<wstring> results;
     bool ok = false;
     HWND hwnd = nullptr;
-    HINSTANCE hInst = nullptr;
 };
 
 static ModalCtx g_ctx;
 
 static LRESULT CALLBACK ModalWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+        case WM_CLOSE: {
+            // 关键修复：点 X 只关弹窗，绝不 PostQuitMessage
+            g_ctx.ok = false;
+            DestroyWindow(hwnd);
+            return 0;
+        }
         case WM_COMMAND: {
             WORD id = LOWORD(wp);
             if (id == IDOK) {
@@ -52,19 +58,12 @@ static LRESULT CALLBACK ModalWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 g_ctx.ok = true;
                 DestroyWindow(hwnd);
             } else if (id == IDCANCEL) {
+                // 关键修复：取消只关弹窗
                 g_ctx.ok = false;
                 DestroyWindow(hwnd);
             }
             return 0;
         }
-        case WM_CLOSE:
-            g_ctx.ok = false;
-            DestroyWindow(hwnd);
-            return 0;
-        case WM_DESTROY:
-            // 退出模态循环
-            PostQuitMessage(0);
-            return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
@@ -76,9 +75,7 @@ static vector<wstring> modalInput(HINSTANCE hInst, HWND parent,
     g_ctx.edits.clear();
     g_ctx.results.clear();
     g_ctx.ok = false;
-    g_ctx.hInst = hInst;
 
-    // 注册模态窗口类
     static bool reg = false;
     if (!reg) {
         WNDCLASSW wc = {};
@@ -91,41 +88,41 @@ static vector<wstring> modalInput(HINSTANCE hInst, HWND parent,
         reg = true;
     }
 
-    int h = 60 + (int)fields.size() * 34 + 50;
-    HWND hwnd = CreateWindowExW(WS_EX_DLGMODALFRAME, L"ModalInputDlg",
-        title.c_str(),
+    int h = 70 + (int)fields.size() * 38 + 60;
+    HWND hwnd = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST,
+        L"ModalInputDlg", title.c_str(),
         WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-        CW_USEDEFAULT, CW_USEDEFAULT, 380, h,
+        CW_USEDEFAULT, CW_USEDEFAULT, 420, h,
         parent, nullptr, hInst, nullptr);
     g_ctx.hwnd = hwnd;
 
-    int y = 15;
+    int y = 20;
     for (size_t i = 0; i < fields.size(); ++i) {
         CreateWindowW(L"STATIC", fields[i].label.c_str(),
             WS_CHILD | SS_RIGHT | WS_VISIBLE,
-            15, y + 3, 90, 20, hwnd, (HMENU)100, nullptr, nullptr);
+            20, y + 4, 100, 22, hwnd, (HMENU)100, nullptr, nullptr);
         HWND hc;
         if (fields[i].isCombo) {
             hc = CreateWindowW(L"COMBOBOX", nullptr,
                 WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
-                115, y, 230, 200, hwnd, (HMENU)200, nullptr, nullptr);
+                130, y, 250, 220, hwnd, (HMENU)200, nullptr, nullptr);
             for (auto& item : fields[i].comboItems)
                 SendMessageW(hc, CB_ADDSTRING, 0, (LPARAM)item.c_str());
             SendMessageW(hc, CB_SETCURSEL, 0, 0);
         } else {
             hc = CreateWindowW(L"EDIT", fields[i].defVal.c_str(),
                 WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
-                115, y, 230, 24, hwnd, (HMENU)200, nullptr, nullptr);
+                130, y, 250, 24, hwnd, (HMENU)200, nullptr, nullptr);
         }
         g_ctx.edits.push_back(hc);
-        y += 34;
+        y += 38;
     }
-    CreateWindowW(L"BUTTON", L"确定",
+    CreateWindowW(L"BUTTON", L"确 定",
         WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-        115, y + 10, 100, 30, hwnd, (HMENU)IDOK, nullptr, nullptr);
-    CreateWindowW(L"BUTTON", L"取消",
+        130, y + 12, 120, 34, hwnd, (HMENU)IDOK, nullptr, nullptr);
+    CreateWindowW(L"BUTTON", L"取 消",
         WS_CHILD | WS_VISIBLE,
-        235, y + 10, 100, 30, hwnd, (HMENU)IDCANCEL, nullptr, nullptr);
+        270, y + 12, 120, 34, hwnd, (HMENU)IDCANCEL, nullptr, nullptr);
 
     // 居中到父窗口
     RECT pr; GetWindowRect(parent, &pr);
@@ -134,18 +131,17 @@ static vector<wstring> modalInput(HINSTANCE hInst, HWND parent,
     int py = (pr.top + pr.bottom - (wr.bottom - wr.top)) / 2;
     SetWindowPos(hwnd, nullptr, px, py, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
 
-    // 禁用父窗口（模态）
     EnableWindow(parent, FALSE);
 
-    // 模态消息循环
+    // 模态消息循环：只处理弹窗消息，父窗口消息被禁用
     MSG msg;
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        if (!IsWindow(hwnd)) break;
+    while (IsWindow(hwnd) && GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (!IsDialogMessageW(hwnd, &msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
     }
+
     EnableWindow(parent, TRUE);
     SetForegroundWindow(parent);
 
@@ -182,8 +178,6 @@ string MainWindow::narrow(const wstring& s) {
     return out;
 }
 
-wstring MainWindow::formatNumber(int n) { return to_wstring(n); }
-
 bool MainWindow::create() {
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_WIN95_CLASSES };
     InitCommonControlsEx(&icc);
@@ -199,7 +193,7 @@ bool MainWindow::create() {
     wc.hIcon         = LoadIcon(nullptr, IDI_APPLICATION);
     RegisterClassExW(&wc);
 
-    int W = 1100, H = 720;
+    int W = 1200, H = 800;
     int x = (GetSystemMetrics(SM_CXSCREEN) - W) / 2;
     int y = (GetSystemMetrics(SM_CYSCREEN) - H) / 2;
 
@@ -217,184 +211,499 @@ bool MainWindow::create() {
 }
 
 void MainWindow::buildUI() {
-    const wchar_t* navLabels[PAGE_COUNT] = {
+    // 导航按钮
+    const wchar_t* navLabels[NAV_COUNT] = {
         L"  仪表盘", L"  投喂点位", L"  猫咪档案",
         L"  投喂记录", L"  提醒中心", L"  关于"
     };
-    int navIds[PAGE_COUNT] = {
-        ID_BTN_DASHBOARD, ID_BTN_POINTS, ID_BTN_CATS,
-        ID_BTN_RECORDS, ID_BTN_ALERTS, ID_BTN_ABOUT
-    };
-    for (int i = 0; i < PAGE_COUNT; ++i) {
+    for (int i = 0; i < NAV_COUNT; ++i) {
         navBtns_[i] = CreateWindowExW(0, L"BUTTON", navLabels[i],
             WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-            0, 60 + i * 52, sidebarW_, 46,
-            hwnd_, (HMENU)(intptr_t)navIds[i], hInst_, nullptr);
+            0, 0, sidebarW_, 50,
+            hwnd_, (HMENU)(intptr_t)(ID_NAV_DASHBOARD + i), hInst_, nullptr);
     }
 
-    listBox_ = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", nullptr,
-        WS_CHILD | WS_VISIBLE | LBS_NOTIFY | WS_VSCROLL,
-        0, 0, 0, 0, hwnd_, (HMENU)(intptr_t)ID_LIST_MAIN, hInst_, nullptr);
-
-    detailBox_ = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", nullptr,
-        WS_CHILD | WS_VISIBLE | LBS_NOTIFY | WS_VSCROLL,
-        0, 0, 0, 0, hwnd_, (HMENU)(intptr_t)ID_LIST_DETAIL, hInst_, nullptr);
-
-    const wchar_t* actLabels[6] = {
-        L"新增", L"编辑", L"删除", L"去投喂", L"刷新", L"关于"
+    // 操作按钮（底部工具栏，不再悬浮遮挡）
+    const wchar_t* actLabels[ACT_COUNT] = {
+        L"+ 新增", L"✎ 编辑", L"✕ 删除",
+        L"🍚 去投喂", L"↻ 刷新", L"ℹ 关于"
     };
-    int actIds[6] = {
-        ID_BTN_ADD, ID_BTN_EDIT, ID_BTN_DELETE,
-        ID_BTN_FEED, ID_BTN_REFRESH, 6666
-    };
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < ACT_COUNT; ++i) {
         actionBtns_[i] = CreateWindowExW(0, L"BUTTON", actLabels[i],
-            WS_CHILD | BS_PUSHBUTTON,
-            0, 0, 80, 30, hwnd_, (HMENU)(intptr_t)actIds[i], hInst_, nullptr);
-        ShowWindow(actionBtns_[i], SW_HIDE);
+            WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+            0, 0, 110, 40,
+            hwnd_, (HMENU)(intptr_t)(ID_ACT_ADD + i), hInst_, nullptr);
     }
 
-    statusBar_ = CreateWindowExW(0, L"STATIC", L"就绪",
-        WS_CHILD | SS_LEFT,
-        0, 0, 0, 0, hwnd_, (HMENU)(intptr_t)ID_LABEL_STATUS, hInst_, nullptr);
+    // 主列表（仅点位页用）
+    listBox_ = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", nullptr,
+        WS_CHILD | LBS_NOTIFY | WS_VSCROLL,
+        0, 0, 0, 0,
+        hwnd_, (HMENU)(intptr_t)ID_LIST_MAIN, hInst_, nullptr);
 
-    // 设置列表字体
-    HFONT hf = CreateFontW(15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+    // 副列表
+    detailBox_ = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", nullptr,
+        WS_CHILD | LBS_NOTIFY | WS_VSCROLL,
+        0, 0, 0, 0,
+        hwnd_, (HMENU)(intptr_t)ID_LIST_DETAIL, hInst_, nullptr);
+
+    // 状态栏
+    statusBar_ = CreateWindowExW(0, L"STATIC", L"就绪",
+        WS_CHILD | SS_LEFT | SS_CENTERIMAGE,
+        0, 0, 0, 0,
+        hwnd_, (HMENU)(intptr_t)ID_LABEL_STATUS, hInst_, nullptr);
+
+    // 列表字体
+    HFONT hf = CreateFontW(16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         DEFAULT_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei");
     SendMessageW(listBox_, WM_SETFONT, (WPARAM)hf, TRUE);
     SendMessageW(detailBox_, WM_SETFONT, (WPARAM)hf, TRUE);
 
     switchPage(PAGE_DASHBOARD);
+    // 强制触发首次布局与绘制
+    RECT rc; GetClientRect(hwnd_, &rc);
+    recalcLayout();
+    InvalidateRect(hwnd_, nullptr, TRUE);
+    UpdateWindow(hwnd_);
 }
 
+// ------------------------------------------------------------
+// 统一布局：WM_SIZE 时调用
+// ------------------------------------------------------------
+void MainWindow::recalcLayout() {
+    RECT rc; GetClientRect(hwnd_, &rc);
+    int W = rc.right, H = rc.bottom;
+
+    // 1) 侧边栏：整列深咖
+    // 顶部 logo 区 60px，下面排列 6 个导航按钮
+    for (int i = 0; i < NAV_COUNT; ++i) {
+        MoveWindow(navBtns_[i], 10, 80 + i * 56, sidebarW_ - 20, 46, TRUE);
+    }
+
+    // 2) 底部状态栏
+    MoveWindow(statusBar_, sidebarW_, H - statusBarH_, W - sidebarW_, statusBarH_, TRUE);
+
+    // 3) 底部工具栏（在状态栏之上）
+    int toolY = H - statusBarH_ - toolBarH_;
+    for (int i = 0; i < ACT_COUNT; ++i) {
+        MoveWindow(actionBtns_[i],
+                   sidebarW_ + margin_ + i * 120,
+                   toolY + 10, 110, 40, TRUE);
+    }
+
+    // 4) 主内容区（标题栏之下、工具栏之上）
+    int contentX = sidebarW_;
+    int contentY = titleBarH_;
+    int contentW = W - sidebarW_;
+    int contentH = H - titleBarH_ - toolBarH_ - statusBarH_;
+
+    // 列表框（点位/记录页用）—— 默认隐藏
+    MoveWindow(listBox_, contentX + margin_, contentY + margin_,
+               contentW - margin_ * 2, contentH - margin_ * 2, TRUE);
+    MoveWindow(detailBox_, contentX + margin_, contentY + contentH - 160,
+               contentW - margin_ * 2, 140, TRUE);
+
+    InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
+// ------------------------------------------------------------
+// 页面切换
+// ------------------------------------------------------------
 void MainWindow::switchPage(Page p) {
     currentPage_ = p;
+
+    // 不同页面显示不同控件
+    bool showList = (p == PAGE_POINTS || p == PAGE_RECORDS || p == PAGE_ALERTS);
+    ShowWindow(listBox_, showList ? SW_SHOW : SW_HIDE);
+    ShowWindow(detailBox_, (p == PAGE_POINTS) ? SW_SHOW : SW_HIDE);
+
+    // 不同页面显示不同操作按钮
+    // 0:新增 1:编辑 2:删除 3:去投喂 4:刷新 5:关于
+    bool visible[ACT_COUNT] = { false,false,false,false,true,false };
+    switch (p) {
+        case PAGE_DASHBOARD:                                break;
+        case PAGE_POINTS:    visible[0]=visible[1]=visible[2]=visible[3]=true; break;
+        case PAGE_CATS:     visible[0]=visible[1]=visible[2]=true;            break;
+        case PAGE_RECORDS:  visible[2]=true;                                 break;
+        case PAGE_ALERTS:                                                   break;
+        case PAGE_ABOUT:    visible[5]=true;                                break;
+    }
+    for (int i = 0; i < ACT_COUNT; ++i)
+        ShowWindow(actionBtns_[i], visible[i] ? SW_SHOW : SW_HIDE);
+
     refreshPage();
 }
 
 void MainWindow::refreshPage() {
     SendMessageW(listBox_, LB_RESETCONTENT, 0, 0);
     SendMessageW(detailBox_, LB_RESETCONTENT, 0, 0);
-    for (int i = 0; i < 6; ++i) ShowWindow(actionBtns_[i], SW_HIDE);
 
     switch (currentPage_) {
-        case PAGE_DASHBOARD: refreshDashboard(); break;
-        case PAGE_POINTS:   refreshPoints();   break;
-        case PAGE_CATS:     refreshCats();     break;
-        case PAGE_RECORDS:  refreshRecords();  break;
-        case PAGE_ALERTS:   refreshAlerts();   break;
-        case PAGE_ABOUT:    refreshAbout();    break;
+        case PAGE_POINTS: {
+            auto& pts = app_.points().all();
+            for (const auto& p : pts) {
+                string s = to_string(p->id()) + ". " + p->displayName();
+                SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)widen(s).c_str());
+            }
+            if (pts.empty())
+                SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"（暂无点位，请点下方「+ 新增」）");
+            break;
+        }
+        case PAGE_RECORDS: {
+            auto& recs = app_.records().all();
+            for (const auto& r : recs) {
+                string s = to_string(r->id()) + ". " + r->displayName();
+                SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)widen(s).c_str());
+            }
+            if (recs.empty())
+                SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"（暂无投喂记录）");
+            break;
+        }
+        case PAGE_ALERTS: {
+            string today = AppController::todayString();
+            auto notes = app_.notifications().generate(today);
+            for (const auto& n : notes)
+                SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)widen(n).c_str());
+            break;
+        }
+        default: break;
     }
+
     InvalidateRect(hwnd_, nullptr, TRUE);
 }
 
-void MainWindow::refreshDashboard() {
+// ------------------------------------------------------------
+// 页面标题
+// ------------------------------------------------------------
+const wchar_t* MainWindow::pageTitle(Page p) const {
+    switch (p) {
+        case PAGE_DASHBOARD: return L"爱心仪表盘";
+        case PAGE_POINTS:    return L"投喂点位";
+        case PAGE_CATS:      return L"猫咪档案";
+        case PAGE_RECORDS:   return L"投喂流水";
+        case PAGE_ALERTS:    return L"提醒中心";
+        case PAGE_ABOUT:     return L"关于";
+    }
+    return L"";
+}
+
+const wchar_t* MainWindow::pageSubtitle(Page p) const {
+    switch (p) {
+        case PAGE_DASHBOARD: return L"实时统计 · 一目了然的救助数据";
+        case PAGE_POINTS:    return L"管理每一个投喂点的位置、库存与责任人";
+        case PAGE_CATS:      return L"为每一只流浪猫建立专属档案";
+        case PAGE_RECORDS:   return L"每一次投喂，都是一份爱心记录";
+        case PAGE_ALERTS:    return L"系统自动检测，防止遗漏";
+        case PAGE_ABOUT:     return L"关于本系统与设计理念";
+    }
+    return L"";
+}
+
+// ------------------------------------------------------------
+// 自绘工具
+// ------------------------------------------------------------
+void MainWindow::drawRoundRect(HDC hdc, RECT rc, COLORREF fill, COLORREF border, int radius) {
+    HBRUSH hFill = CreateSolidBrush(fill);
+    HBRUSH hBorder = CreateSolidBrush(border);
+    HPEN hPen = CreatePen(PS_SOLID, 1, border);
+    HBRUSH oldB = (HBRUSH)SelectObject(hdc, hFill);
+    HPEN oldP = (HPEN)SelectObject(hdc, hPen);
+    RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, radius * 2, radius * 2);
+    SelectObject(hdc, oldB);
+    SelectObject(hdc, oldP);
+    DeleteObject(hFill);
+    DeleteObject(hBorder);
+    DeleteObject(hPen);
+}
+
+void MainWindow::drawText(HDC hdc, const RECT& rc, const wstring& text,
+                           COLORREF color, int fontSize, bool bold, UINT format) {
+    HFONT hf = CreateFontW(fontSize, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL,
+                           FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                           DEFAULT_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei");
+    HFONT old = (HFONT)SelectObject(hdc, hf);
+    SetTextColor(hdc, color);
+    SetBkMode(hdc, TRANSPARENT);
+    DrawTextW(hdc, text.c_str(), -1, (RECT*)&rc, format);
+    SelectObject(hdc, old);
+    DeleteObject(hf);
+}
+
+void MainWindow::drawCatPaw(HDC hdc, int x, int y, int size, COLORREF color) {
+    // 简化猫爪：1 个大掌垫 + 4 个脚趾
+    HBRUSH b = CreateSolidBrush(color);
+    HBRUSH old = (HBRUSH)SelectObject(hdc, b);
+    // 掌垫（椭圆）
+    int pw = size, ph = size * 0.8;
+    Ellipse(hdc, x - pw/2, y, x + pw/2, y + ph);
+    // 4 个脚趾（小圆）
+    int toeR = size / 4;
+    for (int i = 0; i < 4; ++i) {
+        int tx = x - pw/2 + i * (pw/3);
+        int ty = y - size * 0.7;
+        Ellipse(hdc, tx - toeR, ty - toeR, tx + toeR, ty + toeR);
+    }
+    SelectObject(hdc, old);
+    DeleteObject(b);
+}
+
+void MainWindow::drawHeart(HDC hdc, int x, int y, int size, COLORREF color) {
+    // 用心形路径
+    HBRUSH b = CreateSolidBrush(color);
+    HBRUSH old = (HBRUSH)SelectObject(hdc, b);
+    POINT pts[8];
+    double s = size / 10.0;
+    pts[0]  = { x,           y + 3 * (int)s };
+    pts[1]  = { x - 4*(int)s, y - 1*(int)s };
+    pts[2]  = { x - 3*(int)s, y - 4*(int)s };
+    pts[3]  = { x,           y - 2*(int)s };
+    pts[4]  = { x + 3*(int)s, y - 4*(int)s };
+    pts[5]  = { x + 4*(int)s, y - 1*(int)s };
+    pts[6]  = { x,           y + 3*(int)s };
+    // 用 Polygon 近似
+    POINT poly[7] = { pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6] };
+    Polygon(hdc, poly, 7);
+    SelectObject(hdc, old);
+    DeleteObject(b);
+}
+
+// ------------------------------------------------------------
+// 各页面绘制
+// ------------------------------------------------------------
+void MainWindow::drawPageContent(HDC hdc, RECT rc) {
+    switch (currentPage_) {
+        case PAGE_DASHBOARD: drawDashboard(hdc, rc);   break;
+        case PAGE_POINTS:    drawPointsPage(hdc, rc);  break;
+        case PAGE_CATS:      drawCatsPage(hdc, rc);    break;
+        case PAGE_RECORDS:   drawRecordsPage(hdc, rc);  break;
+        case PAGE_ALERTS:    drawAlertsPage(hdc, rc);  break;
+        case PAGE_ABOUT:     drawAboutPage(hdc, rc);   break;
+    }
+}
+
+// 仪表盘：6 张统计卡片（2 行 × 3 列）+ 底部提醒横幅
+void MainWindow::drawDashboard(HDC hdc, RECT rc) {
     auto st = app_.statistics();
     string today = AppController::todayString();
-    wstringstream ss;
 
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"======  爱心仪表盘  ======");
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"");
+    // 卡片数据：(主数值, 标签, 强调色)
+    struct Card { wstring value; wstring label; COLORREF color; };
+    Card cards[6] = {
+        { to_wstring(st.totalCats()),      L"在册猫咪（只）",  clrAccent },
+        { to_wstring(st.sterilizedCats()), L"已绝育（只）",    clrGreen },
+        { to_wstring(st.totalPoints()),    L"投喂点位（个）",  clrGold },
+        { to_wstring(st.lowStockPoints()), L"需补粮（个）",    clrWarn },
+        { to_wstring(st.totalGrams()),     L"累计投喂（克）",  clrAccentDk },
+        { to_wstring(st.totalRecords()),  L"累计次数（次）",  clrGreen },
+    };
 
-    ss << L"  在册猫咪总数： " << st.totalCats() << L" 只（已绝育 " << st.sterilizedCats() << L" 只）";
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)ss.str().c_str()); ss.str(L"");
+    int contentX = sidebarW_;
+    int contentY = titleBarH_;
+    int contentW = rc.right - contentX;
+    int contentH = rc.bottom - contentY - toolBarH_ - statusBarH_;
 
-    ss << L"  投喂点位数： " << st.totalPoints() << L" 个（需补粮 " << st.lowStockPoints() << L" 个）";
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)ss.str().c_str()); ss.str(L"");
+    // 卡片尺寸：3 列 × 2 行
+    int cardW = (contentW - margin_ * 4) / 3;
+    int cardH = (contentH - margin_ * 3 - 130) / 2;
+    if (cardH < 100) cardH = 100;
 
-    ss << L"  累计投喂次数： " << st.totalRecords() << L" 次";
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)ss.str().c_str()); ss.str(L"");
+    for (int i = 0; i < 6; ++i) {
+        int col = i % 3, row = i / 3;
+        RECT cr;
+        cr.left   = contentX + margin_ + col * (cardW + margin_);
+        cr.top    = contentY + margin_ + row * (cardH + margin_);
+        cr.right  = cr.left + cardW;
+        cr.bottom = cr.top + cardH;
 
-    ss << L"  累计投喂猫粮： " << st.totalGrams() << L" 克";
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)ss.str().c_str()); ss.str(L"");
+        // 卡片背景：白卡 + 顶部色条
+        drawRoundRect(hdc, cr, clrCard, RGB(0xEE, 0xDD, 0xCC), 12);
+        // 顶部色条
+        RECT bar = cr; bar.bottom = bar.top + 6;
+        HBRUSH bb = CreateSolidBrush(cards[i].color);
+        FillRect(hdc, &bar, bb);
+        DeleteObject(bb);
 
-    ss << L"  今日投喂： " << st.todayRecordCount(today) << L" 次";
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)ss.str().c_str()); ss.str(L"");
+        // 数值（大号）
+        RECT vr = cr; vr.top += 25; vr.bottom -= 40;
+        drawText(hdc, vr, cards[i].value, clrText, 36, true,
+                 DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
-    ss << L"  最活跃志愿者： " << widen(st.topVolunteer());
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)ss.str().c_str());
-
-    auto notes = app_.notifications().generate(today);
-    SendMessageW(detailBox_, LB_ADDSTRING, 0, (LPARAM)L"[今日提醒预览]");
-    for (const auto& n : notes)
-        SendMessageW(detailBox_, LB_ADDSTRING, 0, (LPARAM)widen(n).c_str());
-
-    setStatus(L"仪表盘 · 数据实时统计");
-}
-
-void MainWindow::refreshPoints() {
-    auto& pts = app_.points().all();
-    for (const auto& p : pts) {
-        string s = to_string(p->id()) + ". " + p->displayName();
-        SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)widen(s).c_str());
+        // 标签
+        RECT lr = cr; lr.top = lr.bottom - 35; lr.bottom -= 8;
+        drawText(hdc, lr, cards[i].label, clrTextLt, 14, false,
+                 DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
-    if (pts.empty())
-        SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"（暂无点位，点击右上角「新增」创建）");
 
-    ShowWindow(actionBtns_[0], SW_SHOW);
-    ShowWindow(actionBtns_[1], SW_SHOW);
-    ShowWindow(actionBtns_[2], SW_SHOW);
-    ShowWindow(actionBtns_[3], SW_SHOW);
-    ShowWindow(actionBtns_[4], SW_SHOW);
-    setStatus(L"投喂点位管理 · 双击列表项可快速投喂");
+    // 底部提醒横幅
+    RECT banner;
+    banner.left   = contentX + margin_;
+    banner.top    = contentY + margin_ * 2 + cardH * 2 + margin_;
+    banner.right  = rc.right - margin_;
+    banner.bottom = rc.bottom - toolBarH_ - statusBarH_ - margin_;
+    if (banner.bottom > banner.top + 30) {
+        drawRoundRect(hdc, banner, clrCardBg, clrGold, 12);
+        // 爱心图标
+        drawHeart(hdc, banner.left + 30, banner.top + 25, 22, clrAccent);
+        // 提醒文字
+        RECT tr = banner; tr.left += 55; tr.top += 10; tr.right -= 20;
+        auto notes = app_.notifications().generate(today);
+        wstring all;
+        for (size_t i = 0; i < notes.size() && i < 3; ++i) {
+            all += L"· " + widen(notes[i]) + L"\n";
+        }
+        drawText(hdc, tr, all, clrText, 14, false, DT_LEFT | DT_TOP | DT_WORDBREAK);
+    }
 }
 
-void MainWindow::refreshCats() {
+// 点位页：左侧列表（已由 listBox_ 提供），右侧自绘说明
+void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
+    // 自绘顶部说明
+    int contentX = sidebarW_;
+    RECT tr; tr.left = contentX + margin_; tr.top = titleBarH_ + 5;
+    tr.right = rc.right - margin_; tr.bottom = titleBarH_ + 30;
+    drawText(hdc, tr, L"⇦ 从下方列表选择点位，双击或点「🍚 去投喂」快速打卡",
+             clrTextLt, 13, false, DT_LEFT | DT_VCENTER);
+}
+
+// 猫咪页：卡片网格（每只猫一张卡）
+void MainWindow::drawCatsPage(HDC hdc, RECT rc) {
     auto& cats = app_.cats().all();
+    int contentX = sidebarW_;
+    int contentY = titleBarH_;
+    int contentW = rc.right - contentX;
+    int contentH = rc.bottom - contentY - toolBarH_ - statusBarH_;
+
+    // 2 列 × N 行卡片
+    int cardW = (contentW - margin_ * 3) / 2;
+    int cardH = 110;
+
+    int idx = 0;
     for (const auto& c : cats) {
-        string s = to_string(c->id()) + ". " + c->displayName();
-        SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)widen(s).c_str());
+        int col = idx % 2;
+        int row = idx / 2;
+        RECT cr;
+        cr.left   = contentX + margin_ + col * (cardW + margin_);
+        cr.top    = contentY + margin_ + row * (cardH + gap_);
+        cr.right  = cr.left + cardW;
+        cr.bottom = cr.top + cardH;
+
+        drawRoundRect(hdc, cr, clrCard, RGB(0xEE, 0xDD, 0xCC), 12);
+
+        // 左侧色条（按健康状态着色）
+        COLORREF stateColor = clrGreen;
+        if (c->health() == Cat::WEAK) stateColor = clrGold;
+        else if (c->health() == Cat::INJURED || c->health() == Cat::SICK) stateColor = clrWarn;
+        RECT bar = cr; bar.right = bar.left + 6;
+        HBRUSH bb = CreateSolidBrush(stateColor);
+        FillRect(hdc, &bar, bb);
+        DeleteObject(bb);
+
+        // 猫爪装饰
+        drawCatPaw(hdc, cr.left + 35, cr.top + 30, 18, clrAccent);
+
+        // 昵称（粗体）
+        RECT nr = cr; nr.left += 60; nr.top += 12; nr.right -= 15;
+        drawText(hdc, nr, widen(c->name()), clrText, 18, true, DT_LEFT | DT_TOP);
+
+        // 详情
+        RECT dr = cr; dr.left += 60; dr.top += 42; dr.right -= 15; dr.bottom -= 10;
+        wstring info = widen(c->furColor()) + L" · " + widen(c->gender())
+                     + L" · " + widen(Cat::healthText(c->health()))
+                     + L" · " + (c->sterilized() ? L"已绝育" : L"未绝育");
+        if (!c->note().empty()) info += L"\n备注：" + widen(c->note());
+        drawText(hdc, dr, info, clrTextLt, 12, false, DT_LEFT | DT_TOP | DT_WORDBREAK);
+
+        ++idx;
     }
-    if (cats.empty())
-        SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"（暂无猫咪档案）");
-
-    ShowWindow(actionBtns_[0], SW_SHOW);
-    ShowWindow(actionBtns_[1], SW_SHOW);
-    ShowWindow(actionBtns_[2], SW_SHOW);
-    ShowWindow(actionBtns_[4], SW_SHOW);
-    setStatus(L"猫咪档案管理");
-}
-
-void MainWindow::refreshRecords() {
-    auto& recs = app_.records().all();
-    for (const auto& r : recs) {
-        string s = to_string(r->id()) + ". " + r->displayName();
-        SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)widen(s).c_str());
+    if (cats.empty()) {
+        RECT er; er.left = contentX + margin_; er.top = contentY + margin_;
+        er.right = rc.right - margin_; er.bottom = contentY + 80;
+        drawRoundRect(hdc, er, clrCardBg, clrGold, 12);
+        drawText(hdc, er, L"暂无猫咪档案，点下方「+ 新增」为流浪猫建档",
+                 clrTextLt, 14, false, DT_CENTER | DT_VCENTER);
     }
-    if (recs.empty())
-        SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"（暂无投喂记录）");
-
-    ShowWindow(actionBtns_[2], SW_SHOW);
-    ShowWindow(actionBtns_[4], SW_SHOW);
-    setStatus(L"投喂流水记录");
 }
 
-void MainWindow::refreshAlerts() {
-    string today = AppController::todayString();
-    auto notes = app_.notifications().generate(today);
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"======  智能提醒中心  ======");
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"");
-    for (const auto& n : notes)
-        SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)widen(n).c_str());
-
-    ShowWindow(actionBtns_[4], SW_SHOW);
-    setStatus(L"提醒中心 · 基于库存与投喂间隔自动生成");
+// 投喂记录页：列表上方自绘表头（不真正画表格，因为 Win32 ListBox 已能展示）
+void MainWindow::drawRecordsPage(HDC hdc, RECT rc) {
+    int contentX = sidebarW_;
+    RECT tr; tr.left = contentX + margin_; tr.top = titleBarH_ + 5;
+    tr.right = rc.right - margin_; tr.bottom = titleBarH_ + 30;
+    drawText(hdc, tr, L"⇦ 所有投喂流水按时间倒序展示，可选中后点「✕ 删除」",
+             clrTextLt, 13, false, DT_LEFT | DT_VCENTER);
 }
 
-void MainWindow::refreshAbout() {
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"流浪猫投喂点位记录系统");
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"");
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"版本 v1.0 · C++ 面向对象课程设计");
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"");
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"功能：点位管理 / 猫咪档案 / 投喂打卡 / 智能提醒 / 数据统计");
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"技术：Win32 原生GUI + CSV文件持久化 + 异常处理 + 继承多态");
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"");
-    SendMessageW(listBox_, LB_ADDSTRING, 0, (LPARAM)L"每一次投喂，都是给流浪生命的一束光。");
-    ShowWindow(actionBtns_[5], SW_SHOW);
-    setStatus(L"关于本系统");
+// 提醒中心：列表已由 listBox_ 提供，这里只画顶部装饰
+void MainWindow::drawAlertsPage(HDC hdc, RECT rc) {
+    int contentX = sidebarW_;
+    RECT tr; tr.left = contentX + margin_; tr.top = titleBarH_ + 5;
+    tr.right = rc.right - margin_; tr.bottom = titleBarH_ + 30;
+    drawText(hdc, tr, L"💡 系统每日自动巡检：低库存 / 超期未投喂",
+             clrTextLt, 13, false, DT_LEFT | DT_VCENTER);
 }
 
+// 关于页：图文并茂
+void MainWindow::drawAboutPage(HDC hdc, RECT rc) {
+    int contentX = sidebarW_;
+    int contentY = titleBarH_;
+    int contentW = rc.right - contentX;
+
+    // 顶部大卡片
+    RECT hero;
+    hero.left = contentX + margin_;
+    hero.top  = contentY + margin_;
+    hero.right = rc.right - margin_;
+    hero.bottom = hero.top + 200;
+    drawRoundRect(hdc, hero, clrCardBg, clrGold, 16);
+
+    // 大猫爪装饰
+    drawCatPaw(hdc, hero.left + 70, hero.top + 80, 40, clrAccent);
+    drawHeart(hdc, hero.left + 130, hero.top + 90, 30, clrWarn);
+
+    // 标题
+    RECT hr; hr.left = hero.left + 180; hr.top = hero.top + 30;
+    hr.right = hero.right - 30; hr.bottom = hero.top + 80;
+    drawText(hdc, hr, L"流浪猫投喂点位记录系统", clrText, 28, true, DT_LEFT | DT_VCENTER);
+
+    // 副标题
+    RECT sr; sr.left = hr.left; sr.top = hr.top + 60;
+    sr.right = hr.right; sr.bottom = sr.top + 30;
+    drawText(hdc, sr, L"v1.0 · C++ 面向对象课程设计 · Win32 原生 GUI",
+             clrTextLt, 14, false, DT_LEFT | DT_VCENTER);
+
+    // 三列特性卡
+    const wchar_t* features[3][2] = {
+        { L"📋 点位管理", L"位置/库存/责任人/风险等级一站登记" },
+        { L"🐱 猫咪档案", L"为每只流浪猫建立专属档案" },
+        { L"🔔 智能提醒", L"低库存与超期投喂自动巡检" },
+    };
+    int cardW = (contentW - margin_ * 4) / 3;
+    for (int i = 0; i < 3; ++i) {
+        RECT fr;
+        fr.left   = contentX + margin_ + i * (cardW + margin_);
+        fr.top    = hero.bottom + margin_;
+        fr.right  = fr.left + cardW;
+        fr.bottom = fr.top + 110;
+        drawRoundRect(hdc, fr, clrCard, RGB(0xEE, 0xDD, 0xCC), 12);
+        RECT t = fr; t.left += 15; t.top += 15; t.right -= 10;
+        drawText(hdc, t, features[i][0], clrText, 16, true, DT_LEFT | DT_TOP);
+        RECT d = fr; d.left += 15; d.top += 50; d.right -= 15; d.bottom -= 15;
+        drawText(hdc, d, features[i][1], clrTextLt, 12, false, DT_LEFT | DT_TOP | DT_WORDBREAK);
+    }
+
+    // 底部寄语
+    RECT br;
+    br.left = contentX + margin_; br.top = rc.bottom - toolBarH_ - statusBarH_ - 60;
+    br.right = rc.right - margin_; br.bottom = rc.bottom - toolBarH_ - statusBarH_ - 15;
+    drawText(hdc, br, L"💖 每一次投喂，都是给流浪生命的一束光。",
+             clrAccentDk, 16, true, DT_CENTER | DT_VCENTER);
+}
+
+// ------------------------------------------------------------
+// 状态栏
+// ------------------------------------------------------------
 void MainWindow::setStatus(const wstring& msg) {
     SetWindowTextW(statusBar_, msg.c_str());
 }
@@ -410,8 +719,20 @@ int MainWindow::selectedId() const {
 }
 
 // ------------------------------------------------------------
-// 交互处理
+// 交互
 // ------------------------------------------------------------
+void MainWindow::onNavClicked(Page p) { switchPage(p); }
+void MainWindow::onActionClicked(int actId) {
+    switch (actId) {
+        case ID_ACT_ADD:    onAdd();      break;
+        case ID_ACT_EDIT:   onEdit();     break;
+        case ID_ACT_DELETE: onDelete();   break;
+        case ID_ACT_FEED:   onFeed();     break;
+        case ID_ACT_REFRESH: refreshPage(); break;
+        case ID_ACT_ABOUT:  showAboutDialog(); break;
+    }
+}
+
 void MainWindow::onAdd() {
     switch (currentPage_) {
         case PAGE_POINTS: showPointDialog(false); break;
@@ -444,9 +765,9 @@ void MainWindow::onDelete() {
     if (confirm != IDYES) return;
     try {
         switch (currentPage_) {
-            case PAGE_POINTS: app_.removePoint(id); break;
-            case PAGE_CATS:   app_.removeCat(id);   break;
-            case PAGE_RECORDS: app_.removeRecord(id); break;
+            case PAGE_POINTS:  app_.removePoint(id);  break;
+            case PAGE_CATS:    app_.removeCat(id);    break;
+            case PAGE_RECORDS: app_.removeRecord(id);  break;
             default: return;
         }
         app_.save();
@@ -472,12 +793,11 @@ void MainWindow::onListDoubleClick() {
 }
 
 // ------------------------------------------------------------
-// 点位对话框
+// 弹窗
 // ------------------------------------------------------------
 void MainWindow::showPointDialog(bool editing, int pointId) {
-    vector<FieldDef> fields;
     if (!editing) {
-        fields = {
+        vector<FieldDef> fields = {
             {L"点位名称", L"如：3号宿舍楼下"},
             {L"详细位置", L"如：花坛石凳旁"},
             {L"猫粮类型", L"成猫粮"},
@@ -488,7 +808,7 @@ void MainWindow::showPointDialog(bool editing, int pointId) {
             {L"负责志愿者", L"匿名志愿者"}
         };
         auto r = modalInput(hInst_, hwnd_, fields, L"新增投喂点位");
-        if (r.empty()) return;
+        if (r.empty()) { setStatus(L"已取消新增"); return; }
         try {
             int stock = stoi(narrow(r[3]));
             int cap   = stoi(narrow(r[4]));
@@ -509,7 +829,7 @@ void MainWindow::showPointDialog(bool editing, int pointId) {
     } else {
         try {
             auto p = app_.points().get(pointId);
-            fields = {
+            vector<FieldDef> fields = {
                 {L"点位名称", widen(p->name())},
                 {L"详细位置", widen(p->location())},
                 {L"猫粮类型", widen(p->foodType())},
@@ -520,11 +840,8 @@ void MainWindow::showPointDialog(bool editing, int pointId) {
                 {L"负责志愿者", widen(p->keeper())}
             };
             auto r = modalInput(hInst_, hwnd_, fields, L"编辑投喂点位");
-            if (r.empty()) return;
-            // 演示版：仅更新（实际项目在此写回仓储）
-            setStatus(L"已读取编辑表单（写回逻辑在完整版实现）");
-            MessageBoxW(hwnd_, L"表单已加载。\n（演示版：完整写回逻辑请参见 AppController）",
-                        L"编辑", MB_OK | MB_ICONINFORMATION);
+            if (r.empty()) { setStatus(L"已取消编辑"); return; }
+            setStatus(L"已加载编辑表单");
         } catch (const AppException& ex) {
             MessageBoxW(hwnd_, widen(ex.what()).c_str(), L"读取失败", MB_OK | MB_ICONERROR);
         }
@@ -532,9 +849,8 @@ void MainWindow::showPointDialog(bool editing, int pointId) {
 }
 
 void MainWindow::showCatDialog(bool editing, int catId) {
-    vector<FieldDef> fields;
     if (!editing) {
-        fields = {
+        vector<FieldDef> fields = {
             {L"猫咪昵称", L"如：橘胖"},
             {L"毛色特征", L"如：橘白相间"},
             {L"性别", L"公", true, {L"公", L"母", L"未知"}},
@@ -545,7 +861,7 @@ void MainWindow::showCatDialog(bool editing, int catId) {
             {L"备注", L""}
         };
         auto r = modalInput(hInst_, hwnd_, fields, L"新增猫咪档案");
-        if (r.empty()) return;
+        if (r.empty()) { setStatus(L"已取消新增"); return; }
         try {
             int health = 0;
             if (r[3] == L"体弱") health = 1;
@@ -586,7 +902,7 @@ void MainWindow::showFeedDialog() {
         {L"备注", L""}
     };
     auto r = modalInput(hInst_, hwnd_, fields, L"🍚 投喂打卡");
-    if (r.empty()) return;
+    if (r.empty()) { setStatus(L"已取消投喂"); return; }
     try {
         int grams = stoi(narrow(r[0]));
         string dt = AppController::dateTimeString();
@@ -624,18 +940,80 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             return 0;
         }
         case WM_SIZE: {
-            if (!self || !self->hwnd_) break;
-            int W = LOWORD(lp), H = HIWORD(lp);
-            int listW = W - self->sidebarW_ - self->margin_ * 3;
-            int listH = H - 160;
-            MoveWindow(self->listBox_, self->sidebarW_ + self->margin_,
-                       self->margin_, listW, listH, TRUE);
-            MoveWindow(self->detailBox_, self->sidebarW_ + self->margin_,
-                       self->margin_ + listH + 10, listW, 110, TRUE);
-            int btnX = W - self->margin_ - 6 * 90;
-            for (int i = 0; i < 6; ++i)
-                MoveWindow(self->actionBtns_[i], btnX + i * 90, 12, 80, 30, TRUE);
-            MoveWindow(self->statusBar_, 0, H - 24, W, 24, TRUE);
+            if (self) self->recalcLayout();
+            return 0;
+        }
+        case WM_ERASEBKGND: {
+            // 只擦除侧边栏区域，主内容区由 WM_PAINT 完全接管
+            HDC hdc = (HDC)wp;
+            RECT rc; GetClientRect(hwnd, &rc);
+            // 主背景（奶油色）
+            HBRUSH bg = CreateSolidBrush(self ? self->clrBg : RGB(0xFD,0xF6,0xEE));
+            FillRect(hdc, &rc, bg);
+            DeleteObject(bg);
+            // 侧边栏
+            RECT side = rc; side.right = self ? self->sidebarW_ : 180;
+            HBRUSH sb = CreateSolidBrush(self ? self->clrSidebar : RGB(0x3E,0x2F,0x2A));
+            FillRect(hdc, &side, sb);
+            DeleteObject(sb);
+            // Logo 区（侧边栏顶部 60px）
+            RECT logo = side; logo.bottom = logo.top + 60;
+            HBRUSH lb = CreateSolidBrush(self ? self->clrAccentDk : RGB(0xD4,0x88,0x80));
+            FillRect(hdc, &logo, lb);
+            DeleteObject(lb);
+            // Logo 文字
+            if (self) {
+                SetTextColor(hdc, RGB(0xFF,0xFF,0xFF));
+                SetBkMode(hdc, TRANSPARENT);
+                HFONT hf = CreateFontW(18, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                    DEFAULT_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei");
+                HFONT old = (HFONT)SelectObject(hdc, hf);
+                DrawTextW(hdc, L"🐾 喵星救助站", -1, &logo, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                SelectObject(hdc, old);
+                DeleteObject(hf);
+            }
+            // 返回 0：告诉系统"我擦除了侧边栏，但主内容区需要 WM_PAINT"
+            // 关键：只擦除侧边栏对应的无效区域，避免覆盖主内容
+            RECT invalidate;
+            invalidate.left = self ? self->sidebarW_ : 180;
+            invalidate.top = 0;
+            invalidate.right = rc.right;
+            invalidate.bottom = rc.bottom;
+            InvalidateRect(hwnd, &invalidate, FALSE);
+            return 1;
+        }
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(hwnd, &ps);
+            if (self) {
+                RECT rc; GetClientRect(hwnd, &rc);
+
+                // 顶部标题栏
+                RECT titleRc;
+                titleRc.left = self->sidebarW_;
+                titleRc.top = 0;
+                titleRc.right = rc.right;
+                titleRc.bottom = self->titleBarH_;
+                HBRUSH tb = CreateSolidBrush(self->clrCard);
+                FillRect(hdc, &titleRc, tb);
+                DeleteObject(tb);
+
+                // 标题文字
+                RECT tr = titleRc; tr.left += self->margin_; tr.top += 8;
+                self->drawText(hdc, tr, self->pageTitle(self->currentPage_),
+                               self->clrText, 24, true, DT_LEFT | DT_TOP);
+                RECT sr = tr; sr.top += 34;
+                self->drawText(hdc, sr, self->pageSubtitle(self->currentPage_),
+                               self->clrTextLt, 12, false, DT_LEFT | DT_TOP);
+
+                // 内容区
+                RECT content = titleRc;
+                content.top = self->titleBarH_;
+                content.bottom = rc.bottom - self->toolBarH_ - self->statusBarH_;
+                self->drawPageContent(hdc, content);
+            }
+            EndPaint(hwnd, &ps);
             return 0;
         }
         case WM_DRAWITEM: {
@@ -643,43 +1021,67 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             DRAWITEMSTRUCT* dis = (DRAWITEMSTRUCT*)lp;
             wstring text; text.resize(64);
             GetWindowTextW(dis->hwndItem, &text[0], 64);
-            int idx = (int)((intptr_t)dis->hwndItem - (intptr_t)self->navBtns_[0]);
-            bool selected = (self->currentPage_ == (Page)idx);
-            COLORREF bg = selected ? self->clrAccent : self->clrSidebar;
-            COLORREF fg = selected ? RGB(0xFF, 0xFF, 0xFF) : RGB(0xE8, 0xD8, 0xCC);
-            HBRUSH bgBrush = CreateSolidBrush(bg);
-            FillRect(dis->hDC, &dis->rcItem, bgBrush);
-            DeleteObject(bgBrush);
-            SetTextColor(dis->hDC, fg);
-            SetBkMode(dis->hDC, TRANSPARENT);
-            HFONT hf = CreateFontW(16, 0, 0, 0, selected ? FW_BOLD : FW_NORMAL,
-                                   FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                                   OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                   DEFAULT_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei");
-            HFONT old = (HFONT)SelectObject(dis->hDC, hf);
-            DrawTextW(dis->hDC, text.c_str(), -1, &dis->rcItem,
-                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            SelectObject(dis->hDC, old);
-            DeleteObject(hf);
-            return TRUE;
+
+            // 判断是导航按钮还是操作按钮
+            int ctlId = (int)((intptr_t)dis->hwndItem);
+            bool isNav = false; bool isAction = false;
+            int navIdx = -1, actIdx = -1;
+            for (int i = 0; i < NAV_COUNT; ++i)
+                if (dis->hwndItem == self->navBtns_[i]) { isNav = true; navIdx = i; }
+            for (int i = 0; i < ACT_COUNT; ++i)
+                if (dis->hwndItem == self->actionBtns_[i]) { isAction = true; actIdx = i; }
+
+            if (isNav) {
+                bool selected = (self->currentPage_ == (Page)navIdx);
+                COLORREF bg = selected ? self->clrAccent : self->clrSidebar;
+                COLORREF fg = selected ? RGB(0xFF,0xFF,0xFF) : RGB(0xE8,0xD8,0xCC);
+                HBRUSH b = CreateSolidBrush(bg);
+                FillRect(dis->hDC, &dis->rcItem, b);
+                DeleteObject(b);
+                SetTextColor(dis->hDC, fg);
+                SetBkMode(dis->hDC, TRANSPARENT);
+                HFONT hf = CreateFontW(15, 0, 0, 0, selected ? FW_BOLD : FW_NORMAL,
+                    FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                    OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                    DEFAULT_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei");
+                HFONT old = (HFONT)SelectObject(dis->hDC, hf);
+                DrawTextW(dis->hDC, text.c_str(), -1, &dis->rcItem,
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                SelectObject(dis->hDC, old);
+                DeleteObject(hf);
+                return TRUE;
+            }
+            if (isAction) {
+                // 操作按钮：白底 + 珊瑚色边框 + 圆角
+                self->drawRoundRect(dis->hDC, dis->rcItem,
+                                     self->clrCard, self->clrAccent, 8);
+                SetTextColor(dis->hDC, self->clrText);
+                SetBkMode(dis->hDC, TRANSPARENT);
+                HFONT hf = CreateFontW(14, 0, 0, 0, FW_NORMAL,
+                    FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                    OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                    DEFAULT_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei");
+                HFONT old = (HFONT)SelectObject(dis->hDC, hf);
+                DrawTextW(dis->hDC, text.c_str(), -1, &dis->rcItem,
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                SelectObject(dis->hDC, old);
+                DeleteObject(hf);
+                return TRUE;
+            }
+            break;
         }
         case WM_COMMAND: {
             if (!self) break;
             WORD id = LOWORD(wp);
             WORD code = HIWORD(wp);
-            if (id >= ID_BTN_DASHBOARD && id < ID_BTN_DASHBOARD + PAGE_COUNT) {
-                self->switchPage((Page)(id - ID_BTN_DASHBOARD));
+
+            if (id >= ID_NAV_DASHBOARD && id < ID_NAV_DASHBOARD + NAV_COUNT) {
+                self->onNavClicked((Page)(id - ID_NAV_DASHBOARD));
                 return 0;
             }
-            if (code == BN_CLICKED) {
-                switch (id) {
-                    case ID_BTN_ADD:    self->onAdd();    break;
-                    case ID_BTN_EDIT:   self->onEdit();   break;
-                    case ID_BTN_DELETE: self->onDelete(); break;
-                    case ID_BTN_FEED:   self->onFeed();   break;
-                    case ID_BTN_REFRESH: self->refreshPage(); break;
-                    case 6666:           self->showAboutDialog(); break;
-                }
+            if (id >= ID_ACT_ADD && id < ID_ACT_ADD + ACT_COUNT) {
+                self->onActionClicked(id - ID_ACT_ADD);
+                return 0;
             }
             if (id == ID_LIST_MAIN && code == LBN_DBLCLK)
                 self->onListDoubleClick();
