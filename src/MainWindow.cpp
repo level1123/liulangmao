@@ -167,8 +167,14 @@ static vector<wstring> modalInput(HINSTANCE hInst, HWND parent,
     EnableWindow(parent, TRUE);
     SetForegroundWindow(parent);
     // 关键：弹窗关闭后强制重绘主窗口，避免出现"空白"
-    InvalidateRect(parent, nullptr, TRUE);
-    UpdateWindow(parent);
+    // 1. 先强制重绘
+    RedrawWindow(parent, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE | RDW_ALLCHILDREN);
+    // 2. 再强制泵出所有待处理消息（包括 WM_PAINT）
+    MSG pump;
+    while (PeekMessageW(&pump, parent, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&pump);
+        DispatchMessageW(&pump);
+    }
 
     if (g_ctx.ok) return g_ctx.results;
     return {};
@@ -499,8 +505,8 @@ void MainWindow::drawHeart(HDC hdc, int x, int y, int size, COLORREF color) {
 // 各页面绘制
 // ------------------------------------------------------------
 void MainWindow::drawPageContent(HDC hdc, RECT rc) {
-    // 全局装饰：每个页面先画半透明猫爪印背景
-    drawGlobalDecor(hdc, rc);
+    // 全局装饰暂时关闭（GDI+ Graphics 可能干扰后续 GDI 绘制）
+    // drawGlobalDecor(hdc, rc);
     switch (currentPage_) {
         case PAGE_DASHBOARD: drawDashboard(hdc, rc);   break;
         case PAGE_POINTS:    drawPointsPage(hdc, rc);  break;
