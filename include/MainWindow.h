@@ -140,9 +140,9 @@ private:
     void onRecordsPageClick(int x, int y);                // 投喂流水页：点击行选中
     RECT recordRowRect(const RECT& rc, int shownIdx) const; // 流水行矩形（绘制/命中复用）
     int  recordsRowsPerPage(const RECT& rc) const;        // 一屏可显示的行数
-    void onPointsPageClick(int x, int y);                 // 投喂点位页：点击行选中
-    RECT pointRowRect(const RECT& rc, int shownIdx) const;  // 点位行矩形（绘制/命中复用）
-    int  pointsRowsPerPage(const RECT& rc) const;          // 点位页一屏可显示的行数
+    void onPointsPageClick(int x, int y);                 // 投喂点位页：点击卡片选中
+    RECT pointCardRect(const RECT& rc, int shownIdx) const; // 点位卡片矩形（绘制/命中复用）
+    int  pointsCardsPerPage(const RECT& rc) const;          // 一屏可显示的卡片数（3 列网格）
     void onAdd();
     void onEdit();
     void onDelete();

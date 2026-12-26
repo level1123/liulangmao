@@ -653,247 +653,183 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
         drawText(hdc, tr, L"🗺 地图版：红点为投喂点位 · 点工具栏「📍 切文字版」返回列表",
                  clrTextLt, 12, false, DT_CENTER | DT_VCENTER);
     } else {
-        // ===== 文字版：KPI 统计 + 左侧点位清单 + 右侧点位速览 =====
+        // ===== 文字版：整条总览带 + 点位卡片网格（与其他页面布局区分）=====
         auto& pts = app_.points().all();
         int left  = contentX + margin_;
         int right = rc.right - margin_;
         int top   = contentY + 8;
 
         int totalPts = (int)pts.size();
-        int sumStock = 0, sumCap = 0, needCnt = 0, riskCnt = 0;
+        int sumStock = 0, needCnt = 0, riskCnt = 0;
         for (const auto& p : pts) {
-            sumStock += p->stockG(); sumCap += p->capacityG();
+            sumStock += p->stockG();
             if (p->needsRefill()) ++needCnt;
             if (p->risk() != FeedingPoint::LOW) ++riskCnt;
         }
 
-        // ---------- 顶部 4 个 KPI 卡 ----------
-        struct Kpi { COLORREF tone; wstring label; wstring value; wstring sub; };
-        vector<Kpi> kpis = {
-            { clrGold,   L"投喂点位", to_wstring(totalPts) + L" 个", L"遍布校园的爱心坐标" },
-            { clrAccent, L"总库存",   to_wstring(sumStock) + L" 克", L"容器共可装 " + to_wstring(sumCap) + L" 克" },
-            { clrWarn,   L"需补粮",   to_wstring(needCnt) + L" 个",  L"库存低于 20% 的点位" },
-            { clrGreen,  L"风险点位", to_wstring(riskCnt) + L" 个",  L"人流 / 天敌 / 道路风险" },
-        };
-        const int kpiH = 88, kpiGap = 14;
-        int kpiW = (right - left - kpiGap * 3) / 4;
-        for (int i = 0; i < (int)kpis.size(); ++i) {
-            RECT cr{ left + i * (kpiW + kpiGap), top,
-                     left + i * (kpiW + kpiGap) + kpiW, top + kpiH };
-            drawRoundRect(hdc, cr, clrCard, RGB(0xEF, 0xDF, 0xD0), 14);
-            drawBadgeIcon(hdc, cr.left + 36, cr.top + kpiH / 2, 17, kpis[i].tone, 511 + i * 11);
+        // ---------- 顶部：一整条总览卡（不再用 4 张小 KPI 卡）----------
+        RECT ov{ left, top, right, top + 84 };
+        drawRoundRect(hdc, ov, clrCard, RGB(0xEF, 0xDF, 0xD0), 16);
 
-            RECT lr{ cr.left + 62, cr.top + 12, cr.right - 12, cr.top + 36 };
-            drawText(hdc, lr, kpis[i].label, clrTextLt, 14, true,
-                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            RECT vr{ cr.left + 62, cr.top + 34, cr.right - 12, cr.top + 66 };
-            drawText(hdc, vr, kpis[i].value, clrText, 22, true,
-                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            RECT sr{ cr.left + 62, cr.top + 66, cr.right - 14, cr.top + kpiH - 4 };
-            drawText(hdc, sr, kpis[i].sub, clrTextLt, 12, false,
-                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        RECT ot{ ov.left + 24, ov.top + 14, ov.left + 430, ov.top + 42 };
+        drawText(hdc, ot, L"🏠 校园投喂点位", clrText, 18, true,
+                 DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        RECT os{ ov.left + 24, ov.top + 42, ov.left + 430, ov.top + 66 };
+        drawText(hdc, os, L"点卡片选中后可用「✎ 编辑」「✕ 删除」「🍚 去投喂」", clrTextLt, 12, false,
+                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+        struct Stat { wstring val; const wchar_t* label; COLORREF clr; };
+        Stat stats[4] = {
+            { to_wstring(totalPts) + L" 个", L"投喂点位",   RGB(0xB2, 0x8B, 0x5C) },
+            { to_wstring(sumStock) + L" 克", L"当前总库存", clrText },
+            { to_wstring(needCnt) + L" 个",  L"需补粮",     clrWarn },
+            { to_wstring(riskCnt) + L" 个",  L"中高风险",   clrGreen },
+        };
+        int blockW = 150;
+        int sx = ov.right - 24 - blockW * 4;
+        for (int i = 0; i < 4; ++i) {
+            if (i > 0) {
+                RECT dl{ sx, ov.top + 20, sx + 1, ov.bottom - 20 };
+                HBRUSH db = CreateSolidBrush(RGB(0xEE, 0xDD, 0xCC));
+                FillRect(hdc, &dl, db);
+                DeleteObject(db);
+            }
+            RECT vr{ sx + 18, ov.top + 16, sx + blockW - 8, ov.top + 50 };
+            drawText(hdc, vr, stats[i].val, stats[i].clr, 20, true,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            RECT lr{ sx + 18, ov.top + 50, sx + blockW - 8, ov.top + 72 };
+            drawText(hdc, lr, stats[i].label, clrTextLt, 12, false,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            sx += blockW;
         }
 
-        // ---------- 两栏：左点位清单 + 右点位速览 ----------
-        int mainTop = top + kpiH + 16;
-        int mainBottom = contentY + contentH - 6;
-        int leftW = (right - left) * 63 / 100;
-        RECT lp{ left, mainTop, left + leftW, mainBottom };
-        RECT rp{ left + leftW + 16, mainTop, right, mainBottom };
-        drawRoundRect(hdc, lp, clrCard, RGB(0xEF, 0xDF, 0xD0), 14);
-        drawRoundRect(hdc, rp, clrCardBg, clrGold, 14);
-
-        // 左卡标题 + 数量胶囊
-        RECT lh{ lp.left + 22, lp.top + 14, lp.right - 112, lp.top + 42 };
-        drawText(hdc, lh, L"📍 点位清单", clrText, 17, true, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        RECT badge{ lp.right - 104, lp.top + 15, lp.right - 16, lp.top + 41 };
-        drawRoundRect(hdc, badge, clrCardBg, clrGold, 13);
-        drawText(hdc, badge, L"共 " + to_wstring(totalPts) + L" 个", clrTextLt, 13, false,
-                 DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-
-        // 表头条
-        RECT th{ lp.left + 16, lp.top + 50, lp.right - 16, lp.top + 82 };
-        drawRoundRect(hdc, th, clrCardBg, RGB(0xF2, 0xE2, 0xD4), 10);
-        int thTop = th.top + 4, thBottom = th.bottom - 4;
-        drawText(hdc, RECT{ lp.left + 72, thTop, lp.left + 300, thBottom }, L"点位 / 详细位置",
-                 clrTextLt, 13, true, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        drawText(hdc, RECT{ lp.right - 196, thTop, lp.right - 104, thBottom }, L"库存",
-                 clrTextLt, 13, true, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        drawText(hdc, RECT{ lp.right - 96, thTop, lp.right - 20, thBottom }, L"风险",
-                 clrTextLt, 13, true, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-
-        // 点位行
-        int rows = pointsRowsPerPage(rc);
-        if (ptScroll_ > totalPts - rows) ptScroll_ = totalPts - rows;
+        // ---------- 点位卡片网格（3 列，每卡含库存进度条）----------
+        int gridBottom = contentY + contentH - 6;
+        int perPage = pointsCardsPerPage(rc);
+        int cardRows = perPage / 3;
+        int totalRows = (totalPts + 2) / 3;
+        if (ptScroll_ > totalRows - cardRows) ptScroll_ = totalRows - cardRows;
         if (ptScroll_ < 0) ptScroll_ = 0;
 
         int shown = 0;
-        for (int k = ptScroll_; k < totalPts && shown < rows; ++k, ++shown) {
-            auto& p = pts[k];
-            RECT row = pointRowRect(rc, shown);
+        for (int i = ptScroll_ * 3; i < totalPts && shown < perPage; ++i, ++shown) {
+            auto& p = pts[i];
+            RECT cr = pointCardRect(rc, shown);
             bool sel = (p->id() == selectedPointId_);
 
-            if (sel) {
-                RECT sr2{ row.left, row.top + 2, row.right, row.bottom - 2 };
-                drawRoundRect(hdc, sr2, RGB(0xFB, 0xE7, 0xD8), clrGold, 10);
-                RECT acc{ sr2.left + 3, sr2.top + 10, sr2.left + 7, sr2.bottom - 10 };
-                HBRUSH ab = CreateSolidBrush(clrWarn);
-                FillRect(hdc, &acc, ab);
-                DeleteObject(ab);
-            } else {
-                RECT ln{ row.left + 8, row.bottom - 1, row.right - 8, row.bottom };
-                HBRUSH lb = CreateSolidBrush(RGB(0xF6, 0xEA, 0xDF));
-                FillRect(hdc, &ln, lb);
-                DeleteObject(lb);
+            COLORREF tone = clrGreen;
+            if (p->risk() == FeedingPoint::MEDIUM) tone = clrGold;
+            else if (p->risk() == FeedingPoint::HIGH) tone = clrWarn;
+
+            drawRoundRect(hdc, cr, sel ? RGB(0xFB, 0xE7, 0xD8) : clrCard,
+                          sel ? clrAccent : RGB(0xEF, 0xDF, 0xD0), 16);
+
+            drawBadgeIcon(hdc, cr.left + 40, cr.top + 40, 21, tone, 601 + i * 7);
+
+            RECT nr{ cr.left + 74, cr.top + 18, cr.right - 14, cr.top + 46 };
+            drawText(hdc, nr, widen(p->name()), clrText, 16, true,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            RECT lr{ cr.left + 74, cr.top + 46, cr.right - 14, cr.top + 68 };
+            drawText(hdc, lr, widen(p->location()), clrTextLt, 12, false,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+            RECT dv{ cr.left + 16, cr.top + 80, cr.right - 16, cr.top + 81 };
+            HBRUSH db = CreateSolidBrush(RGB(0xF6, 0xEA, 0xDF));
+            FillRect(hdc, &dv, db);
+            DeleteObject(db);
+
+            int pct = p->stockPercent();
+            RECT sr{ cr.left + 18, cr.top + 86, cr.right - 58, cr.top + 106 };
+            drawText(hdc, sr, L"库存 " + to_wstring(p->stockG()) + L" / " +
+                     to_wstring(p->capacityG()) + L" g", clrText, 12, true,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            RECT pr{ cr.right - 54, cr.top + 86, cr.right - 18, cr.top + 106 };
+            drawText(hdc, pr, to_wstring(pct) + L"%", p->needsRefill() ? clrWarn : clrTextLt, 12, true,
+                     DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+
+            RECT bar{ cr.left + 18, cr.top + 110, cr.right - 18, cr.top + 120 };
+            drawRoundRect(hdc, bar, RGB(0xF0, 0xE1, 0xD4), RGB(0xF0, 0xE1, 0xD4), 5);
+            int fillW = (bar.right - bar.left) * pct / 100;
+            if (fillW > 3) {
+                COLORREF fc = p->needsRefill() ? clrWarn : clrGold;
+                RECT fb{ bar.left, bar.top, bar.left + fillW, bar.bottom };
+                drawRoundRect(hdc, fb, fc, fc, 5);
             }
 
-            int mid = (row.top + row.bottom) / 2;
-            drawBadgeIcon(hdc, lp.left + 46, mid, 17, sel ? clrWarn : clrGold, 601 + k * 7);
-
-            RECT nr{ lp.left + 72, row.top + 5, lp.right - 200, row.top + 29 };
-            drawText(hdc, nr, widen(p->name()), clrText, 15, true,
-                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            wstring info = widen(p->location());
-            if (!p->keeper().empty()) info += L" · " + widen(p->keeper());
-            RECT mr{ lp.left + 72, row.top + 29, lp.right - 200, row.top + 51 };
-            drawText(hdc, mr, info, clrTextLt, 12, false,
-                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-
-            bool low = p->needsRefill();
-            RECT gp{ lp.right - 196, mid - 13, lp.right - 104, mid + 13 };
-            drawRoundRect(hdc, gp, clrCardBg, low ? clrWarn : clrGold, 11);
-            drawText(hdc, gp, to_wstring(p->stockG()) + L"/" + to_wstring(p->capacityG()) + L" g",
-                     low ? clrWarn : RGB(0xB2, 0x8B, 0x5C), 12, true,
+            wstring rt = L"低风险";
+            if (p->risk() == FeedingPoint::MEDIUM) rt = L"中风险";
+            else if (p->risk() == FeedingPoint::HIGH) rt = L"高风险";
+            RECT rp2{ cr.left + 18, cr.top + 126, cr.left + 82, cr.top + 146 };
+            drawRoundRect(hdc, rp2, clrCardBg, tone, 10);
+            drawText(hdc, rp2, rt, tone == clrGold ? RGB(0xB2, 0x8B, 0x5C) : tone, 11, true,
                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
-            COLORREF riskClr = clrGreen; wstring riskTxt = L"低风险";
-            if (p->risk() == FeedingPoint::MEDIUM) { riskClr = clrGold; riskTxt = L"中风险"; }
-            else if (p->risk() == FeedingPoint::HIGH) { riskClr = clrWarn; riskTxt = L"高风险"; }
-            RECT rp2{ lp.right - 96, mid - 13, lp.right - 20, mid + 13 };
-            drawRoundRect(hdc, rp2, clrCardBg, riskClr, 11);
-            drawText(hdc, rp2, riskTxt, riskClr == clrGold ? RGB(0xB2, 0x8B, 0x5C) : riskClr, 12, true,
-                     DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            if (!p->keeper().empty()) {
+                RECT kp{ cr.left + 88, cr.top + 126, cr.left + 176, cr.top + 146 };
+                drawRoundRect(hdc, kp, clrCardBg, clrGold, 10);
+                drawText(hdc, kp, L"👤 " + widen(p->keeper()), clrTextLt, 11, false,
+                         DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
+            RECT dr{ cr.right - 108, cr.top + 126, cr.right - 18, cr.top + 146 };
+            drawText(hdc, dr, p->lastFeedDate().empty() ? wstring(L"未投喂") : widen(p->lastFeedDate()),
+                     clrTextLt, 11, false, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         }
 
         if (totalPts == 0) {
-            RECT er{ lp.left + 24, lp.top + 110, lp.right - 24, lp.top + 150 };
+            RECT er{ left, top + 98, right, top + 158 };
+            drawRoundRect(hdc, er, clrCard, RGB(0xEF, 0xDF, 0xD0), 16);
             drawText(hdc, er, L"还没有投喂点位，点下方「+ 新增」把爱心坐标加进来吧～",
-                     clrTextLt, 14, false, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        } else if (totalPts > rows) {
-            RECT fr{ lp.left + 24, lp.bottom - 30, lp.right - 24, lp.bottom - 8 };
-            drawText(hdc, fr, L"第 " + to_wstring(ptScroll_ + 1) + L" - " + to_wstring(ptScroll_ + shown) +
-                     L" 个 / 共 " + to_wstring(totalPts) + L" 个 · 鼠标滚轮翻页",
-                     clrTextLt, 12, false, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                     clrTextLt, 14, false, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
-        // ---------- 右卡：点位速览 ----------
-        int rl = rp.left + 22, rr = rp.right - 20;
-        int ry = rp.top + 16;
-        if (!bowlImgs_.empty() && bowlImgs_[0]) {
-            RECT dr{ rp.right - 96, rp.top + 8, rp.right - 22, rp.top + 82 };
-            drawBitmapScaled(hdc, bowlImgs_[0], dr);
+        if (totalPts > perPage) {
+            RECT fr{ left, gridBottom - 20, right, gridBottom };
+            drawText(hdc, fr, L"第 " + to_wstring(ptScroll_ * 3 + 1) + L" - " +
+                     to_wstring(ptScroll_ * 3 + shown) + L" 个 / 共 " +
+                     to_wstring(totalPts) + L" 个 · 鼠标滚轮翻页",
+                     clrTextLt, 12, false, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         }
-        RECT rht{ rl, ry, rr - 92, ry + 28 };
-        drawText(hdc, rht, L"🐱 点位速览", clrText, 17, true, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        RECT rst{ rl, ry + 28, rr - 92, ry + 50 };
-        drawText(hdc, rst, L"每一个点位都是毛孩子的饭碗", clrTextLt, 12, false,
-                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        ry += 66;
-
-        const FeedingPoint* cur = nullptr;
-        for (const auto& p : pts) if (p->id() == selectedPointId_) { cur = p.get(); break; }
-        if (!cur && !pts.empty()) cur = pts.front().get();   // 未选中时先预览第一个点位
-
-        if (cur) {
-            RECT nr{ rl, ry, rr, ry + 30 };
-            drawText(hdc, nr, widen(cur->name()), clrText, 17, true,
-                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            ry += 32;
-            RECT lr{ rl, ry, rr, ry + 22 };
-            drawText(hdc, lr, widen(cur->location()), clrTextLt, 12, false,
-                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            ry += 24;
-
-            wstring line = L"🍚 " + widen(cur->foodType()) + L" · 👤 " +
-                           (cur->keeper().empty() ? wstring(L"待认领") : widen(cur->keeper()));
-            RECT lr2{ rl, ry, rr, ry + 22 };
-            drawText(hdc, lr2, line, clrText, 12, false,
-                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            ry += 22;
-            RECT lr3{ rl, ry, rr, ry + 22 };
-            drawText(hdc, lr3, L"🕐 每 " + to_wstring(cur->intervalHours()) + L" 小时投喂一次 · 最近 " +
-                     (cur->lastFeedDate().empty() ? wstring(L"未投喂") : widen(cur->lastFeedDate())),
-                     clrTextLt, 12, false, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            ry += 36;
-
-            // 库存进度条
-            int pct = cur->stockPercent();
-            RECT pt2{ rl, ry, rr, ry + 20 };
-            drawText(hdc, pt2, L"库存 " + to_wstring(cur->stockG()) + L" / " +
-                     to_wstring(cur->capacityG()) + L" g", clrText, 12, true,
-                     DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            RECT pt3{ rl, ry, rr, ry + 20 };
-            drawText(hdc, pt3, to_wstring(pct) + L"%", clrTextLt, 12, false,
-                     DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-            ry += 24;
-            RECT bar{ rl, ry, rr, ry + 12 };
-            drawRoundRect(hdc, bar, RGB(0xF0, 0xE1, 0xD4), RGB(0xF0, 0xE1, 0xD4), 6);
-            int fillW = (bar.right - bar.left) * pct / 100;
-            if (fillW > 4) {
-                COLORREF fc = (pct <= 20) ? clrWarn : clrGold;
-                RECT fb{ bar.left, bar.top, bar.left + fillW, bar.bottom };
-                drawRoundRect(hdc, fb, fc, fc, 6);
-            }
-            ry += 22;
-            RECT tip{ rl, ry, rr, ry + 22 };
-            drawText(hdc, tip, cur->needsRefill() ? L"💧 库存偏低，建议尽快补粮"
-                                                  : L"✅ 库存充足，毛孩子吃得饱",
-                     cur->needsRefill() ? clrWarn : clrGreen, 12, true,
-                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        }
-
-        // 底部提示条
-        RECT hint{ rl, rp.bottom - 58, rr, rp.bottom - 16 };
-        drawRoundRect(hdc, hint, clrCard, clrGold, 12);
-        drawText(hdc, hint, L"点行选中 · 「+ 新增」「✎ 编辑」「✕ 删除」「🍚 去投喂」",
-                 clrTextLt, 11, false, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
 }
 
-// 点位行矩形（绘制与命中共用）
-RECT MainWindow::pointRowRect(const RECT& rc, int shownIdx) const {
+// 点位卡片矩形（3 列网格；绘制与命中共用）
+RECT MainWindow::pointCardRect(const RECT& rc, int shownIdx) const {
     int left  = sidebarW_ + margin_;
     int right = rc.right - margin_;
-    int leftW = (right - left) * 63 / 100;
-    int rowsTop = titleBarH_ + 8 + 88 + 16 + 86;      // KPI 高 + 间距 + 卡头 + 表头
+    const int cardGap = 14, cardH = 152;
+    int cardW = (right - left - cardGap * 2) / 3;
+    int gridTop = titleBarH_ + 8 + 84 + 14;          // 总览条高 + 间距
+    int col = shownIdx % 3, row = shownIdx / 3;
     RECT r;
-    r.left  = left + 16;
-    r.right = left + leftW - 16;
-    r.top   = rowsTop + shownIdx * 56;
-    r.bottom = r.top + 56;
+    r.left   = left + col * (cardW + cardGap);
+    r.right  = r.left + cardW;
+    r.top    = gridTop + row * (cardH + cardGap);
+    r.bottom = r.top + cardH;
     return r;
 }
 
-int MainWindow::pointsRowsPerPage(const RECT& rc) const {
-    int rowsTop = titleBarH_ + 8 + 88 + 16 + 86;
-    int rowsBottom = rc.bottom - toolBarH_ - statusBarH_ - 6 - 30;
-    int h = rowsBottom - rowsTop;
-    return h > 0 ? h / 56 : 0;
+int MainWindow::pointsCardsPerPage(const RECT& rc) const {
+    int gridTop = titleBarH_ + 8 + 84 + 14;
+    int gridBottom = rc.bottom - toolBarH_ - statusBarH_ - 6 - 26;   // 预留翻页提示
+    const int cardGap = 14, cardH = 152;
+    int h = gridBottom - gridTop;
+    if (h <= 0) return 0;
+    return ((h + cardGap) / (cardH + cardGap)) * 3;
 }
 
-// 点位页：点击行选中
+// 点位页：点击卡片选中
 void MainWindow::onPointsPageClick(int x, int y) {
     if (currentPage_ != PAGE_POINTS || pointsMapView_) return;
     RECT rc; GetClientRect(hwnd_, &rc);
     auto& pts = app_.points().all();
-    int rows = pointsRowsPerPage(rc);
-    for (int shown = 0; shown < rows; ++shown) {
-        int k2 = ptScroll_ + shown;
-        if (k2 < 0 || k2 >= (int)pts.size()) break;
-        RECT r = pointRowRect(rc, shown);
+    int per = pointsCardsPerPage(rc);
+    for (int shown = 0; shown < per; ++shown) {
+        int i = ptScroll_ * 3 + shown;
+        if (i < 0 || i >= (int)pts.size()) break;
+        RECT r = pointCardRect(rc, shown);
         if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
-            selectedPointId_ = pts[k2]->id();
-            setStatus(L"已选中点位：" + widen(pts[k2]->name()) + L" · 可点「✎ 编辑 / ✕ 删除 / 🍚 去投喂」");
+            selectedPointId_ = pts[i]->id();
+            setStatus(L"已选中点位：" + widen(pts[i]->name()) + L" · 可点「✎ 编辑 / ✕ 删除 / 🍚 去投喂」");
             InvalidateRect(hwnd_, nullptr, TRUE);
             return;
         }
@@ -1869,9 +1805,9 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             if (self && self->currentPage_ == PAGE_POINTS && !self->pointsMapView_) {
                 RECT rc; GetClientRect(hwnd, &rc);
                 int delta = GET_WHEEL_DELTA_WPARAM(wp);
-                int total = (int)self->app_.points().size();
-                int rows = self->pointsRowsPerPage(rc);
-                int maxScroll = total - rows; if (maxScroll < 0) maxScroll = 0;
+                int totalRows = ((int)self->app_.points().size() + 2) / 3;
+                int rows = self->pointsCardsPerPage(rc) / 3;
+                int maxScroll = totalRows - rows; if (maxScroll < 0) maxScroll = 0;
                 self->ptScroll_ += (delta < 0 ? 1 : -1);
                 if (self->ptScroll_ > maxScroll) self->ptScroll_ = maxScroll;
                 if (self->ptScroll_ < 0) self->ptScroll_ = 0;
