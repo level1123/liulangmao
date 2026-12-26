@@ -450,8 +450,88 @@ void MainWindow::drawRoundRect(HDC hdc, RECT rc, COLORREF fill, COLORREF border,
     DeleteObject(hPen);
 }
 
+// 竖向渐变圆角块：先在自己的内存位图上按行铺色，再按圆角区域贴回
+void MainWindow::drawGradRound(HDC hdc, RECT rc, COLORREF c1, COLORREF c2, int radius) {
+    int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return;
+    if (radius * 2 > h) radius = h / 2;
+    if (radius * 2 > w) radius = w / 2;
+    HDC mem = CreateCompatibleDC(hdc);
+    BITMAPINFO bi = {};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(hdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bmp || !bits) { DeleteDC(mem); return; }
+    HGDIOBJ ob = SelectObject(mem, bmp);
+    int r1 = GetRValue(c1), g1 = GetGValue(c1), b1 = GetBValue(c1);
+    int r2 = GetRValue(c2), g2 = GetGValue(c2), b2 = GetBValue(c2);
+    DWORD* p = (DWORD*)bits;
+    for (int y = 0; y < h; ++y) {
+        double t = (h > 1) ? (double)y / (h - 1) : 0.0;
+        int rr = r1 + (int)((r2 - r1) * t);
+        int gg = g1 + (int)((g2 - g1) * t);
+        int bb = b1 + (int)((b2 - b1) * t);
+        DWORD px = 0xFF000000u | ((DWORD)rr << 16) | ((DWORD)gg << 8) | (DWORD)bb;
+        for (int x = 0; x < w; ++x) {
+            bool in = true;
+            if (radius > 0) {
+                int cx = -1, cy = -1;
+                if (x < radius) cx = radius;
+                else if (x >= w - radius) cx = w - radius - 1;
+                if (y < radius) cy = radius;
+                else if (y >= h - radius) cy = h - radius - 1;
+                if (cx >= 0 && cy >= 0) {
+                    double dx = (double)(x - cx), dy = (double)(y - cy);
+                    if (dx * dx + dy * dy > (double)radius * radius) in = false;
+                }
+            }
+            p[y * w + x] = in ? px : 0;
+        }
+    }
+    BLENDFUNCTION bf{ AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    AlphaBlend(hdc, rc.left, rc.top, w, h, mem, 0, 0, w, h, bf);
+    SelectObject(mem, ob);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+}
+
+// 半透明叠加：用常量 alpha 的 AlphaBlend 叠一层纯色（圆角/圆形光斑）
+void MainWindow::fillAlpha(HDC hdc, RECT rc, COLORREF color, BYTE alpha, int radius) {
+    int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0 || alpha == 0) return;
+    HDC mem = CreateCompatibleDC(hdc);
+    BITMAPINFO bi = {};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(hdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bmp || !bits) { DeleteDC(mem); return; }
+    HGDIOBJ ob = SelectObject(mem, bmp);
+    DWORD px = ((DWORD)GetRValue(color) << 16) | ((DWORD)GetGValue(color) << 8) | GetBValue(color);
+    DWORD* p = (DWORD*)bits;
+    for (int i = 0; i < w * h; ++i) p[i] = px;
+    HRGN rgn = CreateRoundRectRgn(rc.left, rc.top, rc.right + 1, rc.bottom + 1, radius * 2, radius * 2);
+    SelectClipRgn(hdc, rgn);
+    BLENDFUNCTION bf{ AC_SRC_OVER, 0, alpha, 0 };
+    AlphaBlend(hdc, rc.left, rc.top, w, h, mem, 0, 0, w, h, bf);
+    SelectClipRgn(hdc, nullptr);
+    DeleteObject(rgn);
+    SelectObject(mem, ob);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+}
+
 void MainWindow::drawText(HDC hdc, const RECT& rc, const wstring& text,
-                           COLORREF color, int fontSize, bool bold, UINT format) {
+                          COLORREF color, int fontSize, bool bold, UINT format) {
     HFONT hf = CreateFontW(fontSize, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL,
                            FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                            OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
@@ -519,106 +599,324 @@ void MainWindow::drawPageContent(HDC hdc, RECT rc) {
     }
 }
 
-// 仪表盘：融合布局（不超框、少框框、内容饱满）
+// 仪表盘：满屏布局 —— 背景渐变 + 半透明光斑 + 6 个统计卡 + 猫咪栏 / 圆环 / 趋势面板
 void MainWindow::drawDashboard(HDC hdc, RECT rc) {
     auto st = app_.statistics();
     string today = AppController::todayString();
-    int contentX = sidebarW_;
-    int contentY = titleBarH_;
-    int contentW = rc.right - contentX;
-    int contentH = rc.bottom - contentY - toolBarH_ - statusBarH_;
+    auto notes = app_.notifications().generate(today);
 
-    // 顶部主横幅：欢迎 + 大数字（无框，直接画在背景上）
-    RECT hero;
-    hero.left = contentX + margin_;
-    hero.top  = contentY + 10;
-    hero.right = rc.right - margin_;
-    hero.bottom = contentY + 140;
-    // 左侧卡通猫装饰（无框）
-    if (!decoImgs_.empty() && decoImgs_[1]) {
-        RECT dRc; dRc.left = hero.left + 5; dRc.top = hero.top + 10;
-        dRc.right = dRc.left + 110; dRc.bottom = hero.bottom - 10;
-        drawBitmapScaled(hdc, decoImgs_[1], dRc);
-    }
-    // 标题
-    RECT wr; wr.left = hero.left + 130; wr.top = hero.top + 10;
-    wr.right = hero.right - 200; wr.bottom = hero.top + 40;
-    drawText(hdc, wr, L"🐾 喵星救助站 · 实时概览", clrText, 20, true, DT_LEFT | DT_VCENTER);
-    // 大数字
-    RECT big; big.left = hero.left + 130; big.top = hero.top + 40;
-    big.right = hero.right - 250; big.bottom = hero.top + 115;
-    wstring bigNum = to_wstring(st.totalGrams()) + L" 克";
-    drawText(hdc, big, bigNum, clrAccentDk, 44, true, DT_LEFT | DT_VCENTER);
-    // 副标题
-    RECT sub; sub.left = hero.left + 130; sub.top = hero.top + 115;
-    sub.right = hero.right - 200; sub.bottom = hero.top + 138;
-    drawText(hdc, sub, L"累计投喂猫粮总量 · " + to_wstring(st.totalRecords()) + L" 次爱心打卡",
-             clrTextLt, 13, false, DT_LEFT | DT_VCENTER);
-    // 右侧碗图装饰（无框）
-    if (!bowlImgs_.empty() && bowlImgs_[1]) {
-        RECT bowlRc; bowlRc.right = hero.right - 10; bowlRc.top = hero.top + 5;
-        bowlRc.left = bowlRc.right - 110; bowlRc.bottom = hero.bottom - 5;
-        drawBitmapScaled(hdc, bowlImgs_[1], bowlRc);
-    }
+    RECT client; GetClientRect(hwnd_, &client);
+    RECT A; A.left = sidebarW_; A.top = titleBarH_;
+    A.right = rc.right;
+    A.bottom = client.bottom - statusBarH_;        // 一直铺到状态栏上沿，页面上不留空白
+    int W = A.right - A.left;
+    const int pad = 14;
 
-    // 4 个统计数字横排（无框，直接画在背景上）
-    struct { wstring val; const wchar_t* label; COLORREF clr; } mini[4] = {
-        { to_wstring(st.totalCats()),      L"在册猫咪",   clrAccent },
-        { to_wstring(st.sterilizedCats()), L"已绝育",     clrGreen },
-        { to_wstring(st.totalPoints()),   L"投喂点位",   clrGold },
-        { to_wstring(st.lowStockPoints()),L"需补粮",     clrWarn },
+    // 背景：奶油 → 暖杏渐变，叠加三块半透明光斑制造层次
+    drawGradRound(hdc, A, RGB(0xFD, 0xF7, 0xEF), RGB(0xF4, 0xDD, 0xC8), 0);
+    fillAlpha(hdc, RECT{ A.right - 300, A.top + 150, A.right + 90, A.top + 470 },
+              RGB(0xE8, 0xA1, 0x9A), 30, 190);
+    fillAlpha(hdc, RECT{ A.left + 4, A.bottom - 300, A.left + 320, A.bottom + 20 },
+              RGB(0xD9, 0xB8, 0x8F), 34, 160);
+    fillAlpha(hdc, RECT{ A.left + W / 2 - 210, A.top + 24, A.left + W / 2 + 230, A.top + 244 },
+              RGB(0xFF, 0xFF, 0xFF), 58, 130);
+
+    // ---- 标题行 ----
+    RECT tRc; tRc.left = A.left + pad; tRc.top = A.top + 10;
+    tRc.right = tRc.left + 460; tRc.bottom = tRc.top + 30;
+    drawText(hdc, tRc, L"🐾 爱心仪表盘", clrText, 21, true, DT_LEFT | DT_VCENTER);
+    RECT sRc; sRc.left = tRc.left + 2; sRc.top = tRc.bottom - 2;
+    sRc.right = tRc.right; sRc.bottom = sRc.top + 20;
+    drawText(hdc, sRc, L"实时统计 · " + widen(today) + L" · 今日已投喂 " +
+             to_wstring(st.todayRecordCount(today)) + L" 次",
+             clrTextLt, 12, false, DT_LEFT | DT_VCENTER);
+
+    const int pillH = 26;
+    RECT pd; pd.right = A.right - pad; pd.left = pd.right - 120;
+    pd.top = A.top + 12; pd.bottom = pd.top + pillH;
+    fillAlpha(hdc, pd, RGB(0xFF, 0xFF, 0xFF), 160, pillH / 2);
+    drawText(hdc, pd, widen(today), clrTextLt, 12, false, DT_CENTER | DT_VCENTER);
+    RECT pn; pn.right = pd.left - 8; pn.left = pn.right - 116;
+    pn.top = pd.top; pn.bottom = pd.bottom;
+    fillAlpha(hdc, pn, RGB(0xFF, 0xFF, 0xFF), 160, pillH / 2);
+    drawText(hdc, pn, L"🔔 " + to_wstring(notes.size()) + L" 条提醒", clrWarn, 12, false,
+             DT_CENTER | DT_VCENTER);
+
+    // ---- 第一行：6 个统计卡 ----
+    int kTop = sRc.bottom + 12;
+    const int kH = 78, kgap = 10;
+    int kW = (W - pad * 2 - kgap * 5) / 6;
+    struct Kpi { wstring label; wstring val; COLORREF clr; COLORREF tint; };
+    Kpi kpi[6] = {
+        { L"今日投喂", to_wstring(st.todayRecordCount(today)) + L" 次", clrAccentDk, RGB(0xFB, 0xE7, 0xDC) },
+        { L"累计克数", to_wstring(st.totalGrams()) + L" g",             clrAccentDk, RGB(0xFA, 0xE4, 0xD6) },
+        { L"总打卡",   to_wstring(st.totalRecords()) + L" 次",           clrText,     RGB(0xF8, 0xEA, 0xDD) },
+        { L"在册猫咪 · 绝育 " + to_wstring(st.sterilizedCats()),
+                       to_wstring(st.totalCats()) + L" 只",              clrText,     RGB(0xF9, 0xEC, 0xE2) },
+        { L"投喂点位", to_wstring(st.totalPoints()) + L" 个",            clrGreen,    RGB(0xF1, 0xEE, 0xE2) },
+        { L"需补粮",   to_wstring(st.lowStockPoints()) + L" 个",         clrWarn,     RGB(0xFA, 0xE6, 0xDF) },
     };
-    int statY = hero.bottom + 15;
-    int statW = (contentW - margin_ * 2) / 4;
+    for (int i = 0; i < 6; ++i) {
+        RECT cr;
+        cr.left = A.left + pad + i * (kW + kgap);
+        cr.right = cr.left + kW;
+        cr.top = kTop; cr.bottom = kTop + kH;
+        drawGradRound(hdc, cr, RGB(0xFF, 0xFF, 0xFF), kpi[i].tint, 14);
+        fillAlpha(hdc, RECT{ cr.left + 8, cr.top + 6, cr.right - 8, cr.top + kH / 2 },
+                  RGB(0xFF, 0xFF, 0xFF), 46, 10);
+        drawBadgeIcon(hdc, cr.right - 30, cr.top + 28, 15, clrGold, i * 7 + 4);
+        RECT lr; lr.left = cr.left + 16; lr.right = cr.right - 52;
+        lr.top = cr.top + 14; lr.bottom = lr.top + 20;
+        drawText(hdc, lr, kpi[i].label, clrTextLt, 12, false, DT_LEFT | DT_VCENTER);
+        RECT vr; vr.left = cr.left + 16; vr.right = cr.right - 16;
+        vr.top = cr.top + 38; vr.bottom = cr.bottom - 10;
+        drawText(hdc, vr, kpi[i].val, kpi[i].clr, 21, true, DT_LEFT | DT_VCENTER);
+    }
+
+    // ---- 主区三栏 ----
+    int mTop = kTop + kH + 12;
+    int mBot = A.bottom - 10;
+    const int railW = 142, panelW = 332, g3 = 12;
+    RECT rail;  rail.left = A.left + pad; rail.right = rail.left + railW;
+                rail.top = mTop; rail.bottom = mBot;
+    RECT panel; panel.right = A.right - pad; panel.left = panel.right - panelW;
+                panel.top = mTop; panel.bottom = mBot;
+    RECT mid;   mid.left = rail.right + g3; mid.right = panel.left - g3;
+                mid.top = mTop; mid.bottom = mBot;
+
+    // 左栏：猫咪小卡（渐变卡 + 首张高亮）
+    auto& cats = app_.cats().all();
+    int nCat = (int)cats.size(); if (nCat > 3) nCat = 3;
+    const int cg = 10;
+    int cardCH = nCat > 0 ? ((mBot - mTop) - cg * (nCat - 1)) / nCat : 0;
+    for (int i = 0; i < nCat; ++i) {
+        RECT cr;
+        cr.left = rail.left; cr.right = rail.right;
+        cr.top = rail.top + i * (cardCH + cg); cr.bottom = cr.top + cardCH;
+        bool sel = (i == 0);
+        if (sel) fillAlpha(hdc, cr, RGB(0xE8, 0xA1, 0x9A), 40, 14);
+        drawGradRound(hdc, cr, RGB(0xFF, 0xFF, 0xFF),
+                      sel ? RGB(0xF6, 0xDF, 0xCE) : RGB(0xFB, 0xF0, 0xE6), 14);
+        if (sel) {
+            HBRUSH hb = (HBRUSH)GetStockObject(NULL_BRUSH);
+            HPEN hp = CreatePen(PS_SOLID, 2, clrAccent);
+            HGDIOBJ ob = SelectObject(hdc, hb), op = SelectObject(hdc, hp);
+            RoundRect(hdc, cr.left, cr.top, cr.right, cr.bottom, 28, 28);
+            SelectObject(hdc, ob); SelectObject(hdc, op);
+            DeleteObject(hp);
+        }
+        int d = cardCH - 46; if (d > 104) d = 104; if (d < 24) d = 24;
+        int pcx = (cr.left + cr.right) / 2;
+        RECT pr; pr.left = pcx - d / 2; pr.top = cr.top + 12;
+        pr.right = pr.left + d; pr.bottom = pr.top + d;
+        if (i < (int)catPhotos_.size() && catPhotos_[i]) drawBitmapScaled(hdc, catPhotos_[i], pr);
+        RECT nr; nr.left = cr.left + 4; nr.right = cr.right - 4;
+        nr.top = pr.bottom + 4; nr.bottom = cr.bottom - 6;
+        drawText(hdc, nr, widen(cats[i]->name()), clrText, 13, true,
+                 DT_CENTER | DT_TOP | DT_END_ELLIPSIS);
+    }
+
+    // 中栏：白卡 + 顶部胶囊 + 圆环 + 底部小圆钮
+    drawGradRound(hdc, mid, RGB(0xFF, 0xFD, 0xFA), RGB(0xF9, 0xE7, 0xD8), 18);
+    fillAlpha(hdc, RECT{ mid.left + 10, mid.top + 8, mid.right - 10, mid.top + 70 },
+              RGB(0xFF, 0xFF, 0xFF), 50, 14);
+
+    int mcx = (mid.left + mid.right) / 2;
+    const int chipW = 136, chipH = 30;
+    RECT chip; chip.left = mcx - chipW / 2; chip.right = chip.left + chipW;
+    chip.top = mid.top + 14; chip.bottom = chip.top + chipH;
+    fillAlpha(hdc, chip, clrSidebar, 225, chipH / 2);
+    drawText(hdc, chip, L"🍚 今日 " + to_wstring(st.todayRecordCount(today)) + L" 次投喂",
+             RGB(0xFF, 0xF4, 0xE9), 12, false, DT_CENTER | DT_VCENTER);
+
+    int areaTop = chip.bottom + 12;
+    int areaBot = mid.bottom - 62;
+    int cy = (areaTop + areaBot) / 2;
+    int r = (areaBot - areaTop) / 2 - 4;
+    int maxR = (mid.right - mid.left) / 2 - 22;
+    if (r > maxR) r = maxR;
+    if (r > 168) r = 168;
+    if (r < 40) r = 40;
+    // 外圈虚线点
+    for (int deg = 0; deg < 360; deg += 8) {
+        double a = deg * 3.14159265 / 180.0;
+        int px = mcx + (int)(r * cos(a));
+        int py = cy + (int)(r * sin(a));
+        RECT dot; dot.left = px - 2; dot.right = px + 2;
+        dot.top = py - 2; dot.bottom = py + 2;
+        drawRoundRect(hdc, dot, clrGold, clrGold, 2);
+    }
+    // 圆环内部：渐变圆 + 半透明高光
+    RECT ring; ring.left = mcx - r + 10; ring.right = mcx + r - 10;
+    ring.top = cy - r + 10; ring.bottom = cy + r - 10;
+    int rr = (ring.bottom - ring.top) / 2;
+    drawGradRound(hdc, ring, RGB(0xFD, 0xF3, 0xEA), RGB(0xF6, 0xDF, 0xCB), rr);
+    fillAlpha(hdc, RECT{ ring.left + rr / 3, ring.top + rr / 5,
+                         ring.right - rr / 3, ring.top + rr }, RGB(0xFF, 0xFF, 0xFF), 70, rr);
+    RECT c1; c1.left = ring.left + 8; c1.right = ring.right - 8;
+    c1.top = cy - rr * 2 / 3; c1.bottom = c1.top + 20;
+    drawText(hdc, c1, L"累计投喂", clrTextLt, 13, false, DT_CENTER | DT_VCENTER);
+    RECT c2; c2.left = c1.left; c2.right = c1.right; c2.top = c1.bottom; c2.bottom = c2.top + 54;
+    drawText(hdc, c2, to_wstring(st.totalGrams()), clrAccentDk, 42, true, DT_CENTER | DT_VCENTER);
+    RECT c3; c3.left = c1.left; c3.right = c1.right; c3.top = c2.bottom; c3.bottom = c3.top + 22;
+    drawText(hdc, c3, L"克 · " + to_wstring(st.totalRecords()) + L" 次打卡",
+             clrTextLt, 12, false, DT_CENTER | DT_VCENTER);
+
+    // 底部 4 个猫碗小圆钮
+    const int bd = 36, bg2 = 18;
+    int totalBW = 4 * bd + 3 * bg2;
+    int bx = mcx - totalBW / 2;
+    int by = mid.bottom - bd - 14;
     for (int i = 0; i < 4; ++i) {
-        RECT sr; sr.left = contentX + margin_ + i * statW;
-        sr.right = sr.left + statW;
-        sr.top = statY; sr.bottom = statY + 70;
-        // 无框，只画数字和标签
-        RECT vr; vr = sr; vr.bottom -= 25;
-        drawText(hdc, vr, mini[i].val, mini[i].clr, 32, true, DT_CENTER | DT_VCENTER);
-        RECT lr; lr = sr; lr.top = lr.bottom - 22;
-        drawText(hdc, lr, mini[i].label, clrTextLt, 12, false, DT_CENTER | DT_VCENTER);
+        RECT br; br.left = bx + i * (bd + bg2); br.right = br.left + bd;
+        br.top = by; br.bottom = by + bd;
+        fillAlpha(hdc, br, RGB(0xFF, 0xFF, 0xFF), 170, bd / 2);
+        if (i < (int)bowlImgs_.size() && bowlImgs_[i]) {
+            RECT ir2; ir2.left = br.left + 6; ir2.right = br.right - 6;
+            ir2.top = br.top + 6; ir2.bottom = br.bottom - 6;
+            drawBitmapScaled(hdc, bowlImgs_[i], ir2);
+        }
     }
 
-    // 中部：3 张猫咪照片（无框，直接贴在背景上）
-    int photoY = statY + 85;
-    int photoH = contentY + contentH - photoY - 130;
-    if (photoH < 120) photoH = 120;
-    int photoW = (contentW - margin_ * 2) / 3;
+    // 右栏：暖棕渐变趋势面板
+    drawGradRound(hdc, panel, RGB(0xD3, 0xB2, 0x8C), RGB(0xB5, 0x8F, 0x6A), 18);
+    fillAlpha(hdc, RECT{ panel.right - 130, panel.top - 60, panel.right + 60, panel.top + 130 },
+              RGB(0xFF, 0xFF, 0xFF), 40, 100);
+    COLORREF tp = RGB(0xFF, 0xFA, 0xF3);
+    RECT pt; pt.left = panel.left + 16; pt.right = panel.right - 16;
+    pt.top = panel.top + 14; pt.bottom = pt.top + 22;
+    drawText(hdc, pt, L"🍚 近 7 日投喂", tp, 14, true, DT_LEFT | DT_VCENTER);
+
+    // 按记录日期分组（取最近的 7 个日期）
+    auto& recs = app_.records().all();
+    vector<wstring> days; vector<int> dayG; vector<int> dayC;
+    for (auto& r : recs) {
+        string d = r->dateTime();
+        if (d.size() < 10) continue;
+        d = d.substr(0, 10);
+        int idx = -1;
+        for (size_t k = 0; k < days.size(); ++k)
+            if (days[k] == widen(d)) { idx = (int)k; break; }
+        if (idx < 0) {
+            days.push_back(widen(d));
+            dayG.push_back(0); dayC.push_back(0);
+            idx = (int)days.size() - 1;
+        }
+        dayG[idx] += r->grams();
+        dayC[idx] += 1;
+    }
+    for (size_t a = 0; a + 1 < days.size(); ++a)
+        for (size_t b = 0; b + 1 < days.size() - a; ++b)
+            if (days[b] > days[b + 1]) {
+                wstring td = days[b]; days[b] = days[b + 1]; days[b + 1] = td;
+                int tg = dayG[b]; dayG[b] = dayG[b + 1]; dayG[b + 1] = tg;
+                int tc = dayC[b]; dayC[b] = dayC[b + 1]; dayC[b + 1] = tc;
+            }
+    int startIdx = (int)days.size() > 7 ? (int)days.size() - 7 : 0;
+    int kN = (int)days.size() - startIdx;
+
+    RECT sel; sel.left = pt.left; sel.right = pt.right;
+    sel.top = pt.bottom + 8; sel.bottom = sel.top + 28;
+    fillAlpha(hdc, sel, RGB(0xFF, 0xFF, 0xFF), 235, 14);
+    int sumG = 0, sumC = 0;
+    for (int i = 0; i < kN; ++i) { sumG += dayG[startIdx + i]; sumC += dayC[startIdx + i]; }
+    drawText(hdc, sel, L"共 " + to_wstring(sumC) + L" 次 · " + to_wstring(sumG) + L" g",
+             clrText, 12, false, DT_CENTER | DT_VCENTER);
+
+    // 折线图
+    RECT ch; ch.left = pt.left + 26; ch.right = pt.right - 26;
+    ch.top = sel.bottom + 16; ch.bottom = panel.bottom - 126;
+    if (kN > 0 && ch.bottom > ch.top + 40) {
+        HPEN bp = CreatePen(PS_DOT, 1, RGB(0xF0, 0xDF, 0xCC));
+        HGDIOBJ obp = SelectObject(hdc, bp);
+        MoveToEx(hdc, ch.left, ch.bottom, nullptr);
+        LineTo(hdc, ch.right, ch.bottom);
+        SelectObject(hdc, obp); DeleteObject(bp);
+
+        int maxG = 1;
+        for (int i = 0; i < kN; ++i) if (dayG[startIdx + i] > maxG) maxG = dayG[startIdx + i];
+        vector<POINT> ptsA;
+        for (int i = 0; i < kN; ++i) {
+            int x = (kN == 1) ? (ch.left + ch.right) / 2
+                              : ch.left + i * (ch.right - ch.left) / (kN - 1);
+            int y = ch.bottom - 6 - (ch.bottom - ch.top - 14) * dayG[startIdx + i] / maxG;
+            POINT q{ x, y };
+            ptsA.push_back(q);
+        }
+        // 折线下方渐变填充（贴合折线的面积色块）
+        if (ptsA.size() > 1) {
+            POINT poly[10];
+            int n = 0;
+            for (size_t i = 0; i < ptsA.size() && n < 8; ++i) poly[n++] = ptsA[i];
+            poly[n++] = POINT{ ptsA.back().x, ch.bottom };
+            poly[n++] = POINT{ ptsA.front().x, ch.bottom };
+            HRGN rgn = CreatePolygonRgn(poly, n, WINDING);
+            SelectClipRgn(hdc, rgn);
+            COLORREF areaTopC = RGB(0xF2, 0xDC, 0xC4), areaBotC = RGB(0xC4, 0xA1, 0x7B);
+            int span = ch.bottom - ch.top;
+            for (int y = ch.top; y < ch.bottom; y += 2) {
+                double t = span > 0 ? (double)(y - ch.top) / span : 0.0;
+                COLORREF c = RGB(GetRValue(areaTopC) + (int)((GetRValue(areaBotC) - GetRValue(areaTopC)) * t),
+                                 GetGValue(areaTopC) + (int)((GetGValue(areaBotC) - GetGValue(areaTopC)) * t),
+                                 GetBValue(areaTopC) + (int)((GetBValue(areaBotC) - GetBValue(areaTopC)) * t));
+                RECT band{ ch.left, y, ch.right, y + 2 };
+                HBRUSH hb2 = CreateSolidBrush(c);
+                FillRect(hdc, &band, hb2);
+                DeleteObject(hb2);
+            }
+            SelectClipRgn(hdc, nullptr);
+            DeleteObject(rgn);
+        }
+        HPEN lp = CreatePen(PS_SOLID, 2, tp);
+        HGDIOBJ olp = SelectObject(hdc, lp);
+        for (size_t i = 1; i < ptsA.size(); ++i) {
+            MoveToEx(hdc, ptsA[i - 1].x, ptsA[i - 1].y, nullptr);
+            LineTo(hdc, ptsA[i].x, ptsA[i].y);
+        }
+        SelectObject(hdc, olp); DeleteObject(lp);
+        for (size_t i = 0; i < ptsA.size(); ++i) {
+            RECT dot; dot.left = ptsA[i].x - 3; dot.right = ptsA[i].x + 3;
+            dot.top = ptsA[i].y - 3; dot.bottom = ptsA[i].y + 3;
+            drawRoundRect(hdc, dot, RGB(0xFF, 0xFD, 0xFA), RGB(0xFF, 0xFD, 0xFA), 3);
+            RECT lr; lr.left = ptsA[i].x - 24; lr.right = ptsA[i].x + 24;
+            lr.top = ch.bottom + 2; lr.bottom = lr.top + 16;
+            wstring ds = days[startIdx + i];
+            if (ds.size() >= 10) ds = ds.substr(5, 5);
+            drawText(hdc, lr, ds, RGB(0xF7, 0xEC, 0xE0), 10, false, DT_CENTER | DT_VCENTER);
+        }
+    }
+
+    // 面板底部三项统计 + 最活跃条
+    vector<int> pids;
+    for (auto& r : recs) {
+        bool f = false;
+        for (size_t k = 0; k < pids.size(); ++k)
+            if (pids[k] == r->pointId()) { f = true; break; }
+        if (!f) pids.push_back(r->pointId());
+    }
+    int bsTop = panel.bottom - 92;
+    int bw = (pt.right - pt.left) / 3;
+    struct Bot { const wchar_t* label; wstring val; };
+    Bot bot[3] = {
+        { L"近 7 日克数", to_wstring(sumG) + L" g" },
+        { L"平均每次",   to_wstring(sumC > 0 ? sumG / sumC : 0) + L" g" },
+        { L"覆盖点位",   to_wstring(pids.size()) + L" 个" },
+    };
     for (int i = 0; i < 3; ++i) {
-        RECT pr;
-        pr.left   = contentX + margin_ + i * (photoW + 10);
-        pr.top    = photoY;
-        pr.right  = pr.left + photoW;
-        pr.bottom = photoY + photoH - 30;
-        if (i < (int)catPhotos_.size() && catPhotos_[i]) {
-            drawBitmapScaled(hdc, catPhotos_[i], pr);
-        }
-        // 照片标签（无框）
-        if (i < (int)app_.cats().all().size()) {
-            RECT lr; lr.left = pr.left; lr.right = pr.right;
-            lr.top = pr.bottom + 5; lr.bottom = lr.top + 22;
-            wstring name = widen(app_.cats().all()[i]->name());
-            drawText(hdc, lr, L"📷 " + name, clrText, 13, true, DT_CENTER | DT_VCENTER);
-        }
+        RECT lr; lr.left = pt.left + i * bw; lr.right = lr.left + bw;
+        lr.top = bsTop; lr.bottom = lr.top + 18;
+        drawText(hdc, lr, bot[i].label, RGB(0xF7, 0xEC, 0xE0), 10, false, DT_LEFT | DT_VCENTER);
+        RECT vr = lr; vr.top = lr.bottom; vr.bottom = vr.top + 22;
+        drawText(hdc, vr, bot[i].val, tp, 15, true, DT_LEFT | DT_VCENTER);
     }
 
-    // 底部提醒（无框，直接画）
-    RECT banner;
-    banner.left   = contentX + margin_;
-    banner.top    = photoY + photoH;
-    banner.right  = rc.right - margin_;
-    banner.bottom = rc.bottom - toolBarH_ - statusBarH_ - 10;
-    if (banner.bottom > banner.top + 20) {
-        drawHeart(hdc, banner.left + 15, banner.top + 15, 16, clrAccent);
-        RECT tr = banner; tr.left += 40; tr.top += 5; tr.right -= 20;
-        auto notes = app_.notifications().generate(today);
-        wstring all;
-        for (size_t i = 0; i < notes.size() && i < 3; ++i)
-            all += L"· " + widen(notes[i]) + L"    ";
-        drawText(hdc, tr, all, clrText, 13, false, DT_LEFT | DT_VCENTER);
-    }
+    RECT bb; bb.left = pt.left; bb.right = pt.right;
+    bb.top = bsTop + 46; bb.bottom = bb.top + 30;
+    fillAlpha(hdc, bb, clrSidebar, 232, 15);
+    string tvRaw = st.topVolunteer();
+    wstring tv = tvRaw.empty() ? wstring(L"暂无记录") : widen(tvRaw);
+    drawText(hdc, bb, L"🐾 最活跃志愿者：" + tv, RGB(0xFF, 0xF4, 0xE9), 12, false,
+             DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
 }
 
 bool MainWindow::mapMarkerPos(const RECT& rc, int idx, POINT& out) const {

@@ -167,6 +167,10 @@ private:
 
     // ---- 自绘工具 ----
     void drawRoundRect(HDC hdc, RECT rc, COLORREF fill, COLORREF border, int radius);
+    // 竖向渐变填充的圆角块（用于卡片背景，做出柔和过渡）
+    void drawGradRound(HDC hdc, RECT rc, COLORREF c1, COLORREF c2, int radius);
+    // 半透明色块叠加（radius>0 时为圆角/圆形），用于制造光斑与层次
+    void fillAlpha(HDC hdc, RECT rc, COLORREF color, BYTE alpha, int radius = 0);
     void drawCatPaw(HDC hdc, int x, int y, int size, COLORREF color);
     void drawHeart(HDC hdc, int x, int y, int size, COLORREF color);
     void drawText(HDC hdc, const RECT& rc, const std::wstring& text,
