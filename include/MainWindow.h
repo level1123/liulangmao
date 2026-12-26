@@ -155,8 +155,13 @@ private:
 
     std::vector<Gdiplus::Bitmap*> catPhotos_;   // 猫咪照片缓存
     Gdiplus::Bitmap* bowlImg_ = nullptr;        // 猫碗图
-    Gdiplus::Bitmap* pawImg_  = nullptr;        // 装饰元素
+    Gdiplus::Bitmap* pawImg_  = nullptr;        // 装饰元素（卡通猫）
+    Gdiplus::Bitmap* campusMap_ = nullptr;      // 校园地图
+    Gdiplus::Bitmap* catButtonStrip_ = nullptr; // 卡通长条猫（按钮图案）
     bool imagesLoaded_ = false;
+
+    // 点位页视图切换：true=地图版，false=文字版（默认）
+    bool pointsMapView_ = false;
 };
 
 #endif // MAIN_WINDOW_H
