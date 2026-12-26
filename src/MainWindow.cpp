@@ -724,30 +724,36 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
             drawRoundRect(hdc, cr, sel ? RGB(0xFB, 0xE7, 0xD8) : clrCard,
                           sel ? clrAccent : RGB(0xEF, 0xDF, 0xD0), 16);
 
-            drawBadgeIcon(hdc, cr.left + 40, cr.top + 40, 21, tone, 601 + i * 7);
+            // 上半部分内容随卡片高度下移：图标/名称垂直居中在上半区
+            int topH = (cr.bottom - cr.top) * 55 / 100;   // 上半区高度
+            int icoCy = cr.top + topH / 2;
+            drawBadgeIcon(hdc, cr.left + 40, icoCy, 21, tone, 601 + i * 7);
 
-            RECT nr{ cr.left + 74, cr.top + 18, cr.right - 14, cr.top + 46 };
+            RECT nr{ cr.left + 74, icoCy - 24, cr.right - 14, icoCy + 2 };
             drawText(hdc, nr, widen(p->name()), clrText, 16, true,
                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            RECT lr{ cr.left + 74, cr.top + 46, cr.right - 14, cr.top + 68 };
+            RECT lr{ cr.left + 74, icoCy + 2, cr.right - 14, icoCy + 24 };
             drawText(hdc, lr, widen(p->location()), clrTextLt, 12, false,
                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-            RECT dv{ cr.left + 16, cr.top + 80, cr.right - 16, cr.top + 81 };
+            // 下半部分内容锚定卡片底部
+            int by = cr.bottom;
+            RECT dv{ cr.left + 16, cr.top + topH + 6, cr.right - 16, cr.top + topH + 7 };
             HBRUSH db = CreateSolidBrush(RGB(0xF6, 0xEA, 0xDF));
             FillRect(hdc, &dv, db);
             DeleteObject(db);
 
             int pct = p->stockPercent();
-            RECT sr{ cr.left + 18, cr.top + 86, cr.right - 58, cr.top + 106 };
+            int stockTop = by - 66;
+            RECT sr{ cr.left + 18, stockTop, cr.right - 58, stockTop + 20 };
             drawText(hdc, sr, L"库存 " + to_wstring(p->stockG()) + L" / " +
                      to_wstring(p->capacityG()) + L" g", clrText, 12, true,
                      DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            RECT pr{ cr.right - 54, cr.top + 86, cr.right - 18, cr.top + 106 };
+            RECT pr{ cr.right - 54, stockTop, cr.right - 18, stockTop + 20 };
             drawText(hdc, pr, to_wstring(pct) + L"%", p->needsRefill() ? clrWarn : clrTextLt, 12, true,
                      DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
-            RECT bar{ cr.left + 18, cr.top + 110, cr.right - 18, cr.top + 120 };
+            RECT bar{ cr.left + 18, by - 42, cr.right - 18, by - 32 };
             drawRoundRect(hdc, bar, RGB(0xF0, 0xE1, 0xD4), RGB(0xF0, 0xE1, 0xD4), 5);
             int fillW = (bar.right - bar.left) * pct / 100;
             if (fillW > 3) {
@@ -759,18 +765,18 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
             wstring rt = L"低风险";
             if (p->risk() == FeedingPoint::MEDIUM) rt = L"中风险";
             else if (p->risk() == FeedingPoint::HIGH) rt = L"高风险";
-            RECT rp2{ cr.left + 18, cr.top + 126, cr.left + 82, cr.top + 146 };
+            RECT rp2{ cr.left + 18, by - 26, cr.left + 82, by - 6 };
             drawRoundRect(hdc, rp2, clrCardBg, tone, 10);
             drawText(hdc, rp2, rt, tone == clrGold ? RGB(0xB2, 0x8B, 0x5C) : tone, 11, true,
                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
             if (!p->keeper().empty()) {
-                RECT kp{ cr.left + 88, cr.top + 126, cr.left + 176, cr.top + 146 };
+                RECT kp{ cr.left + 88, by - 26, cr.left + 176, by - 6 };
                 drawRoundRect(hdc, kp, clrCardBg, clrGold, 10);
                 drawText(hdc, kp, L"👤 " + widen(p->keeper()), clrTextLt, 11, false,
                          DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             }
-            RECT dr{ cr.right - 108, cr.top + 126, cr.right - 18, cr.top + 146 };
+            RECT dr{ cr.right - 108, by - 26, cr.right - 18, by - 6 };
             drawText(hdc, dr, p->lastFeedDate().empty() ? wstring(L"未投喂") : widen(p->lastFeedDate()),
                      clrTextLt, 11, false, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         }
@@ -796,8 +802,9 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
 RECT MainWindow::pointCardRect(const RECT& rc, int shownIdx) const {
     int left  = sidebarW_ + margin_;
     int right = rc.right - margin_;
-    const int cardGap = 14, cardH = 152;
+    const int cardGap = 14;
     int cardW = (right - left - cardGap * 2) / 3;
+    int cardH = pointCardHeight(rc);
     int gridTop = titleBarH_ + 8 + 84 + 14;          // 总览条高 + 间距
     int col = shownIdx % 3, row = shownIdx / 3;
     RECT r;
@@ -815,6 +822,17 @@ int MainWindow::pointsCardsPerPage(const RECT& rc) const {
     int h = gridBottom - gridTop;
     if (h <= 0) return 0;
     return ((h + cardGap) / (cardH + cardGap)) * 3;
+}
+
+// 点位卡片高度按可视区拉伸，避免底部留白
+int MainWindow::pointCardHeight(const RECT& rc) const {
+    int gridTop = titleBarH_ + 8 + 84 + 14;
+    int gridBottom = rc.bottom - toolBarH_ - statusBarH_ - 6 - 26;
+    const int cardGap = 14;
+    int rows = pointsCardsPerPage(rc) / 3;
+    if (rows <= 0) return 152;
+    int h = (gridBottom - gridTop - (rows - 1) * cardGap) / rows;
+    return h > 152 ? h : 152;
 }
 
 // 点位页：点击卡片选中
@@ -842,10 +860,10 @@ RECT MainWindow::catCardRect(const RECT& rc, int idx) const {
     int contentX = sidebarW_;
     int contentY = titleBarH_;
     int cardW = (rc.right - contentX - margin_ * 3) / 2;
-    int cardH = 130;
 
     int col = idx % 2;
-    int row = idx / 2;
+    int row = idx / 2 - catScroll_;          // 减去滚轮翻页的行偏移
+    int cardH = catCardHeight(rc);
     RECT cr;
     cr.left   = contentX + margin_ + col * (cardW + margin_);
     cr.top    = contentY + margin_ + row * (cardH + gap_);
@@ -854,12 +872,40 @@ RECT MainWindow::catCardRect(const RECT& rc, int idx) const {
     return cr;
 }
 
+int MainWindow::catRowsPerPage(const RECT& rc) const {
+    int top = titleBarH_ + margin_;
+    int bottom = rc.bottom - toolBarH_ - statusBarH_ - 6 - 22;   // 预留翻页提示
+    int h = bottom - top;
+    const int cardH = 130;
+    if (h <= 0) return 0;
+    return (h + gap_) / (cardH + gap_);
+}
+
+// 卡片高度按可视区拉伸，避免底部大片留白
+int MainWindow::catCardHeight(const RECT& rc) const {
+    int top = titleBarH_ + margin_;
+    int bottom = rc.bottom - toolBarH_ - statusBarH_ - 6 - 22;
+    int rows = catRowsPerPage(rc);
+    if (rows <= 0) return 130;
+    int h = (bottom - top - (rows - 1) * gap_) / rows;
+    return h > 130 ? h : 130;
+}
+
 void MainWindow::drawCatsPage(HDC hdc, RECT rc) {
     auto& cats = app_.cats().all();
 
+    int rows = catRowsPerPage(rc);
+    int totalRows = ((int)cats.size() + 1) / 2;
+    if (catScroll_ > totalRows - rows) catScroll_ = totalRows - rows;
+    if (catScroll_ < 0) catScroll_ = 0;
+    int firstIdx = catScroll_ * 2;                       // 当前屏第一张卡的序号
+    int lastIdx = firstIdx + rows * 2;                   // 当前屏最后一张卡之后
+
     int idx = 0;
     for (const auto& c : cats) {
-        RECT cr = catCardRect(rc, idx);
+        int cur = idx++;                                 // 卡片序号（0 起）
+        if (cur < firstIdx || cur >= lastIdx) continue;  // 不在当前屏的卡片不画
+        RECT cr = catCardRect(rc, cur);
 
         drawRoundRect(hdc, cr, clrCard, RGB(0xEE, 0xDD, 0xCC), 12);
 
@@ -883,34 +929,32 @@ void MainWindow::drawCatsPage(HDC hdc, RECT rc) {
         FillRect(hdc, &bar, bb);
         DeleteObject(bb);
 
-        // 左侧照片区域（90x90 圆角）
+        // 左侧照片区域（90x90 圆角，垂直居中）
         RECT photoRc;
         photoRc.left   = cr.left + 12;
-        photoRc.top    = cr.top + 15;
+        photoRc.top    = cr.top + (cr.bottom - cr.top - 90) / 2;
         photoRc.right  = photoRc.left + 90;
         photoRc.bottom = photoRc.top + 90;
         // 画照片底框
         HBRUSH pb = CreateSolidBrush(clrCardBg);
         FillRect(hdc, &photoRc, pb);
         DeleteObject(pb);
-        // 绘制猫咪照片（idx 对应照片缓存）
-        drawImageByIdx(hdc, idx, photoRc);
+        // 绘制猫咪照片（cur 对应照片缓存）
+        drawImageByIdx(hdc, cur, photoRc);
 
         // 昵称（粗体）
-        RECT nr; nr.left = photoRc.right + 12; nr.top = cr.top + 15;
+        RECT nr; nr.left = photoRc.right + 12; nr.top = photoRc.top;
         nr.right = cr.right - 15; nr.bottom = nr.top + 26;
         drawText(hdc, nr, widen(c->name()), clrText, 18, true, DT_LEFT | DT_TOP);
 
         // 详情
         RECT dr; dr.left = nr.left; dr.top = nr.bottom + 4;
-        dr.right = cr.right - 15; dr.bottom = cr.bottom - 12;
+        dr.right = cr.right - 15; dr.bottom = photoRc.bottom;
         wstring info = widen(c->furColor()) + L" · " + widen(c->gender())
                      + L" · " + widen(Cat::healthText(c->health()))
                      + L" · " + (c->sterilized() ? L"已绝育" : L"未绝育");
         if (!c->note().empty()) info += L"\n" + widen(c->note());
         drawText(hdc, dr, info, clrTextLt, 12, false, DT_LEFT | DT_TOP | DT_WORDBREAK);
-
-        ++idx;
     }
     if (cats.empty()) {
         RECT er; er.left = sidebarW_ + margin_; er.top = titleBarH_ + margin_;
@@ -918,6 +962,13 @@ void MainWindow::drawCatsPage(HDC hdc, RECT rc) {
         drawRoundRect(hdc, er, clrCardBg, clrGold, 12);
         drawText(hdc, er, L"暂无猫咪档案，点下方「+ 新增」为流浪猫建档",
                  clrTextLt, 14, false, DT_CENTER | DT_VCENTER);
+    } else if (totalRows > rows) {
+        RECT fr; fr.left = sidebarW_ + margin_; fr.right = rc.right - margin_;
+        fr.top = rc.bottom - toolBarH_ - statusBarH_ - 24; fr.bottom = fr.top + 20;
+        drawText(hdc, fr, L"第 " + to_wstring(firstIdx + 1) + L" - " +
+                 to_wstring((lastIdx < (int)cats.size() ? lastIdx : (int)cats.size())) +
+                 L" 只 / 共 " + to_wstring((int)cats.size()) + L" 只 · 鼠标滚轮翻页",
+                 clrTextLt, 12, false, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     }
 }
 
@@ -1444,8 +1495,9 @@ void MainWindow::onCatsPageClick(int x, int y) {
     if (currentPage_ != PAGE_CATS) return;
     RECT rc; GetClientRect(hwnd_, &rc);
     auto& cats = app_.cats().all();
-    for (size_t i = 0; i < cats.size(); ++i) {
-        RECT cr = catCardRect(rc, (int)i);
+    int rows = catRowsPerPage(rc);
+    for (int i = catScroll_ * 2; i < (int)cats.size() && i < (catScroll_ + rows) * 2; ++i) {
+        RECT cr = catCardRect(rc, i);
         if (x >= cr.left && x < cr.right && y >= cr.top && y < cr.bottom) {
             selectedCatId_ = cats[i]->id();
             setStatus(L"已选中猫咪：" + widen(cats[i]->name()) + L" · 可点「✎ 编辑」或「✕ 删除」");
@@ -1800,6 +1852,18 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 self->recScroll_ += (delta < 0 ? 1 : -1);
                 if (self->recScroll_ > maxScroll) self->recScroll_ = maxScroll;
                 if (self->recScroll_ < 0) self->recScroll_ = 0;
+                InvalidateRect(hwnd, nullptr, TRUE);
+            }
+            // 猫咪档案页：滚轮按行翻页（2 列卡片）
+            if (self && self->currentPage_ == PAGE_CATS) {
+                RECT rc; GetClientRect(hwnd, &rc);
+                int delta = GET_WHEEL_DELTA_WPARAM(wp);
+                int totalRows = ((int)self->app_.cats().size() + 1) / 2;
+                int rows = self->catRowsPerPage(rc);
+                int maxScroll = totalRows - rows; if (maxScroll < 0) maxScroll = 0;
+                self->catScroll_ += (delta < 0 ? 1 : -1);
+                if (self->catScroll_ > maxScroll) self->catScroll_ = maxScroll;
+                if (self->catScroll_ < 0) self->catScroll_ = 0;
                 InvalidateRect(hwnd, nullptr, TRUE);
             }
             // 投喂点位页（文字版）：滚轮翻页

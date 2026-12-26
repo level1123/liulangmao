@@ -83,6 +83,7 @@ private:
     int  selectedPointId_ = -1;    // 投喂点位页当前选中的点位 id（-1 表示未选中）
     int  recScroll_ = 0;           // 投喂流水页滚动的行偏移
     int  ptScroll_ = 0;            // 投喂点位页滚动的行偏移
+    int  catScroll_ = 0;           // 猫咪档案页滚动的行偏移
 
     // ---- 控件 ----
     HWND navBtns_[NAV_COUNT]    = {};
@@ -143,6 +144,9 @@ private:
     void onPointsPageClick(int x, int y);                 // 投喂点位页：点击卡片选中
     RECT pointCardRect(const RECT& rc, int shownIdx) const; // 点位卡片矩形（绘制/命中复用）
     int  pointsCardsPerPage(const RECT& rc) const;          // 一屏可显示的卡片数（3 列网格）
+    int  catRowsPerPage(const RECT& rc) const;              // 猫咪档案页一屏可显示的行数（2 列）
+    int  catCardHeight(const RECT& rc) const;               // 猫咪卡片高度（按可视高度拉伸填满）
+    int  pointCardHeight(const RECT& rc) const;             // 点位卡片高度（按可视高度拉伸填满）
     void onAdd();
     void onEdit();
     void onDelete();
