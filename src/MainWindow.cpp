@@ -517,7 +517,7 @@ void MainWindow::drawPageContent(HDC hdc, RECT rc) {
     }
 }
 
-// 仪表盘：学参考图布局（左侧大数字卡 + 右侧照片 + 底部提醒）
+// 仪表盘：融合布局（不超框、少框框、内容饱满）
 void MainWindow::drawDashboard(HDC hdc, RECT rc) {
     auto st = app_.statistics();
     string today = AppController::todayString();
@@ -526,104 +526,96 @@ void MainWindow::drawDashboard(HDC hdc, RECT rc) {
     int contentW = rc.right - contentX;
     int contentH = rc.bottom - contentY - toolBarH_ - statusBarH_;
 
-    // 左侧大主卡（欢迎卡 + 大数字）
-    RECT mainCard;
-    mainCard.left = contentX + margin_;
-    mainCard.top  = contentY + margin_;
-    mainCard.right = contentX + (contentW - margin_ * 3) * 2 / 3;
-    mainCard.bottom = contentY + contentH * 2 / 5;
-    drawRoundRect(hdc, mainCard, clrCardBg, clrGold, 16);
-    // 左侧卡通猫装饰
+    // 顶部主横幅：欢迎 + 大数字（无框，直接画在背景上）
+    RECT hero;
+    hero.left = contentX + margin_;
+    hero.top  = contentY + 10;
+    hero.right = rc.right - margin_;
+    hero.bottom = contentY + 140;
+    // 左侧卡通猫装饰（无框）
     if (!decoImgs_.empty() && decoImgs_[1]) {
-        RECT dRc; dRc.left = mainCard.left + 15; dRc.top = mainCard.top + 15;
-        dRc.right = dRc.left + 90; dRc.bottom = dRc.top + 90;
+        RECT dRc; dRc.left = hero.left + 5; dRc.top = hero.top + 10;
+        dRc.right = dRc.left + 110; dRc.bottom = hero.bottom - 10;
         drawBitmapScaled(hdc, decoImgs_[1], dRc);
     }
-    // 欢迎文字
-    RECT wr; wr.left = mainCard.left + 120; wr.top = mainCard.top + 20;
-    wr.right = mainCard.right - 20; wr.bottom = mainCard.top + 50;
+    // 标题
+    RECT wr; wr.left = hero.left + 130; wr.top = hero.top + 10;
+    wr.right = hero.right - 200; wr.bottom = hero.top + 40;
     drawText(hdc, wr, L"🐾 喵星救助站 · 实时概览", clrText, 20, true, DT_LEFT | DT_VCENTER);
-    // 大数字：累计投喂
-    RECT big; big.left = mainCard.left + 120; big.top = mainCard.top + 55;
-    big.right = mainCard.right - 20; big.bottom = mainCard.top + 130;
+    // 大数字
+    RECT big; big.left = hero.left + 130; big.top = hero.top + 40;
+    big.right = hero.right - 250; big.bottom = hero.top + 115;
     wstring bigNum = to_wstring(st.totalGrams()) + L" 克";
-    drawText(hdc, big, bigNum, clrAccentDk, 48, true, DT_LEFT | DT_VCENTER);
-    RECT sub; sub.left = mainCard.left + 120; sub.top = mainCard.top + 135;
-    sub.right = mainCard.right - 20; sub.bottom = mainCard.top + 160;
+    drawText(hdc, big, bigNum, clrAccentDk, 44, true, DT_LEFT | DT_VCENTER);
+    // 副标题
+    RECT sub; sub.left = hero.left + 130; sub.top = hero.top + 115;
+    sub.right = hero.right - 200; sub.bottom = hero.top + 138;
     drawText(hdc, sub, L"累计投喂猫粮总量 · " + to_wstring(st.totalRecords()) + L" 次爱心打卡",
              clrTextLt, 13, false, DT_LEFT | DT_VCENTER);
+    // 右侧碗图装饰（无框）
+    if (!bowlImgs_.empty() && bowlImgs_[1]) {
+        RECT bowlRc; bowlRc.right = hero.right - 10; bowlRc.top = hero.top + 5;
+        bowlRc.left = bowlRc.right - 110; bowlRc.bottom = hero.bottom - 5;
+        drawBitmapScaled(hdc, bowlImgs_[1], bowlRc);
+    }
 
-    // 右侧 4 张小卡（2×2）
+    // 4 个统计数字横排（无框，直接画在背景上）
     struct { wstring val; const wchar_t* label; COLORREF clr; } mini[4] = {
         { to_wstring(st.totalCats()),      L"在册猫咪",   clrAccent },
         { to_wstring(st.sterilizedCats()), L"已绝育",     clrGreen },
         { to_wstring(st.totalPoints()),   L"投喂点位",   clrGold },
         { to_wstring(st.lowStockPoints()),L"需补粮",     clrWarn },
     };
-    int miniW = (contentW - margin_ * 3) / 3;
-    int miniH = (mainCard.bottom - mainCard.top - margin_) / 2;
+    int statY = hero.bottom + 15;
+    int statW = (contentW - margin_ * 2) / 4;
     for (int i = 0; i < 4; ++i) {
-        int col = i % 2, row = i / 2;
-        RECT mc;
-        mc.left   = mainCard.right + margin_ + col * (miniW + margin_);
-        mc.top    = mainCard.top + row * (miniH + margin_);
-        mc.right  = mc.left + miniW;
-        mc.bottom = mc.top + miniH;
-        drawRoundRect(hdc, mc, clrCard, RGB(0xEE, 0xDD, 0xCC), 12);
-        RECT vr; vr = mc; vr.top += 10; vr.bottom -= 30;
-        drawText(hdc, vr, mini[i].val, mini[i].clr, 28, true, DT_CENTER | DT_VCENTER);
-        RECT lr; lr = mc; lr.top = lr.bottom - 28; lr.bottom -= 6;
+        RECT sr; sr.left = contentX + margin_ + i * statW;
+        sr.right = sr.left + statW;
+        sr.top = statY; sr.bottom = statY + 70;
+        // 无框，只画数字和标签
+        RECT vr; vr = sr; vr.bottom -= 25;
+        drawText(hdc, vr, mini[i].val, mini[i].clr, 32, true, DT_CENTER | DT_VCENTER);
+        RECT lr; lr = sr; lr.top = lr.bottom - 22;
         drawText(hdc, lr, mini[i].label, clrTextLt, 12, false, DT_CENTER | DT_VCENTER);
     }
 
-    // 中部：猫咪照片轮播（3张）
-    int photoY = mainCard.bottom + margin_;
-    int photoH = contentY + contentH - photoY - 180;
-    if (photoH < 100) photoH = 100;
-    int photoW = (contentW - margin_ * 4) / 3;
+    // 中部：3 张猫咪照片（无框，直接贴在背景上）
+    int photoY = statY + 85;
+    int photoH = contentY + contentH - photoY - 130;
+    if (photoH < 120) photoH = 120;
+    int photoW = (contentW - margin_ * 2) / 3;
     for (int i = 0; i < 3; ++i) {
         RECT pr;
-        pr.left   = contentX + margin_ + i * (photoW + margin_);
+        pr.left   = contentX + margin_ + i * (photoW + 10);
         pr.top    = photoY;
         pr.right  = pr.left + photoW;
-        pr.bottom = photoY + photoH;
-        drawRoundRect(hdc, pr, clrCard, clrGold, 12);
+        pr.bottom = photoY + photoH - 30;
         if (i < (int)catPhotos_.size() && catPhotos_[i]) {
-            RECT imgRc = pr; imgRc.left += 5; imgRc.top += 5;
-            imgRc.right -= 5; imgRc.bottom -= 30;
-            drawBitmapScaled(hdc, catPhotos_[i], imgRc);
+            drawBitmapScaled(hdc, catPhotos_[i], pr);
         }
-        // 照片标签
+        // 照片标签（无框）
         if (i < (int)app_.cats().all().size()) {
-            RECT lr; lr = pr; lr.top = pr.bottom - 28; lr.bottom -= 4;
+            RECT lr; lr.left = pr.left; lr.right = pr.right;
+            lr.top = pr.bottom + 5; lr.bottom = lr.top + 22;
             wstring name = widen(app_.cats().all()[i]->name());
-            drawText(hdc, lr, L"📷 " + name, clrText, 12, true, DT_CENTER | DT_VCENTER);
+            drawText(hdc, lr, L"📷 " + name, clrText, 13, true, DT_CENTER | DT_VCENTER);
         }
     }
 
-    // 底部提醒横幅 + 碗图装饰
+    // 底部提醒（无框，直接画）
     RECT banner;
     banner.left   = contentX + margin_;
-    banner.top    = photoY + photoH + margin_;
-    banner.right  = rc.right - margin_ - 110;
-    banner.bottom = rc.bottom - toolBarH_ - statusBarH_ - margin_;
-    if (banner.bottom > banner.top + 30) {
-        drawRoundRect(hdc, banner, clrCardBg, clrGold, 12);
-        drawHeart(hdc, banner.left + 25, banner.top + 22, 20, clrAccent);
-        RECT tr = banner; tr.left += 50; tr.top += 8; tr.right -= 20;
+    banner.top    = photoY + photoH;
+    banner.right  = rc.right - margin_;
+    banner.bottom = rc.bottom - toolBarH_ - statusBarH_ - 10;
+    if (banner.bottom > banner.top + 20) {
+        drawHeart(hdc, banner.left + 15, banner.top + 15, 16, clrAccent);
+        RECT tr = banner; tr.left += 40; tr.top += 5; tr.right -= 20;
         auto notes = app_.notifications().generate(today);
         wstring all;
         for (size_t i = 0; i < notes.size() && i < 3; ++i)
-            all += L"· " + widen(notes[i]) + L"\n";
-        drawText(hdc, tr, all, clrText, 13, false, DT_LEFT | DT_TOP | DT_WORDBREAK);
-    }
-    // 碗图装饰
-    if (!bowlImgs_.empty() && bowlImgs_[1]) {
-        RECT bowlRc;
-        bowlRc.left = rc.right - 110; bowlRc.top = banner.top;
-        bowlRc.right = rc.right - margin_; bowlRc.bottom = banner.bottom;
-        drawRoundRect(hdc, bowlRc, clrCard, clrGold, 10);
-        drawBitmapScaled(hdc, bowlImgs_[1], bowlRc);
+            all += L"· " + widen(notes[i]) + L"    ";
+        drawText(hdc, tr, all, clrText, 13, false, DT_LEFT | DT_VCENTER);
     }
 }
 
