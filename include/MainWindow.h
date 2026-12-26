@@ -24,8 +24,7 @@ enum NavId {
     ID_NAV_CATS,
     ID_NAV_RECORDS,
     ID_NAV_ALERTS,
-    ID_NAV_ABOUT,
-    NAV_COUNT
+    ID_NAV_ABOUT
 };
 
 // 操作按钮 ID（底部工具栏）
@@ -35,9 +34,12 @@ enum ActId {
     ID_ACT_DELETE,
     ID_ACT_FEED,
     ID_ACT_REFRESH,
-    ID_ACT_ABOUT,
-    ACT_COUNT
+    ID_ACT_ABOUT
 };
+
+// 按钮数量（与上面的 ID 分离，避免 ID 段相互重叠）
+const int NAV_COUNT = 6;
+const int ACT_COUNT = 6;
 
 // 控件 ID
 enum CtlId {
@@ -76,6 +78,11 @@ private:
     HINSTANCE hInst_;
     AppController& app_;
     Page currentPage_ = PAGE_DASHBOARD;
+    int  selectedCatId_ = -1;      // 猫咪档案页当前选中的猫咪 id（-1 表示未选中）
+    int  selectedRecordId_ = -1;   // 投喂流水页当前选中的记录 id（-1 表示未选中）
+    int  selectedPointId_ = -1;    // 投喂点位页当前选中的点位 id（-1 表示未选中）
+    int  recScroll_ = 0;           // 投喂流水页滚动的行偏移
+    int  ptScroll_ = 0;            // 投喂点位页滚动的行偏移
 
     // ---- 控件 ----
     HWND navBtns_[NAV_COUNT]    = {};
@@ -111,6 +118,7 @@ private:
     void switchPage(Page p);
     void refreshPage();
     void drawPageContent(HDC hdc, RECT rc);           // WM_PAINT 时自绘内容
+    void paintAll(HDC hdc);                           // 整窗绘制（双缓冲用）
 
     // 各页面绘制
     void drawDashboard(HDC hdc, RECT rc);
@@ -127,6 +135,14 @@ private:
     // ---- 交互 ----
     void onNavClicked(Page p);
     void onActionClicked(int actId);
+    void onCatsPageClick(int x, int y);                   // 猫咪档案页：点击卡片选中
+    RECT catCardRect(const RECT& rc, int idx) const;      // 猫咪卡片矩形（绘制/命中复用）
+    void onRecordsPageClick(int x, int y);                // 投喂流水页：点击行选中
+    RECT recordRowRect(const RECT& rc, int shownIdx) const; // 流水行矩形（绘制/命中复用）
+    int  recordsRowsPerPage(const RECT& rc) const;        // 一屏可显示的行数
+    void onPointsPageClick(int x, int y);                 // 投喂点位页：点击行选中
+    RECT pointRowRect(const RECT& rc, int shownIdx) const;  // 点位行矩形（绘制/命中复用）
+    int  pointsRowsPerPage(const RECT& rc) const;          // 点位页一屏可显示的行数
     void onAdd();
     void onEdit();
     void onDelete();
@@ -160,6 +176,7 @@ private:
     std::vector<Gdiplus::Bitmap*> bowlImgs_;     // 猫碗图（4张）
     std::vector<Gdiplus::Bitmap*> decoImgs_;     // 装饰元素（14张卡通/图案）
     std::vector<Gdiplus::Bitmap*> btnImgs_;     // 按钮图案（7张）
+    std::vector<Gdiplus::Bitmap*> iconImgs_;    // 从小图标表切出的小猫图案（39张）
     Gdiplus::Bitmap* campusMap_ = nullptr;      // 校园地图（主）
     Gdiplus::Bitmap* campusMap2_ = nullptr;     // 第二张地图
     bool imagesLoaded_ = false;
@@ -169,6 +186,9 @@ private:
 
     // 绘制图片辅助：等比缩放到 RECT
     void drawBitmapScaled(HDC hdc, Gdiplus::Bitmap* bmp, RECT rc);
+
+    // 圆形图标底 + 随机小猫图案（图案居中）
+    void drawBadgeIcon(HDC hdc, int cx, int cy, int r, COLORREF tone, int seed);
 };
 
 #endif // MAIN_WINDOW_H

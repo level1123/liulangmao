@@ -10,7 +10,7 @@ call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build
 if not exist bin mkdir bin
 
 echo [信息] 正在编译...
-cl /std:c++17 /O2 /EHsc /W3 /DUNICODE /D_UNICODE ^
+cl /utf-8 /std:c++17 /O2 /EHsc /W3 /DUNICODE /D_UNICODE ^
    /I include ^
    src\main.cpp src\Entity.cpp src\Cat.cpp src\FeedingPoint.cpp src\FeedingRecord.cpp ^
    src\AppController.cpp src\StatisticsService.cpp src\NotificationEngine.cpp src\MainWindow.cpp ^
