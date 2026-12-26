@@ -1469,11 +1469,12 @@ void MainWindow::onActionClicked(int actId) {
             // 点位页：专门切换文字版/地图版
             if (currentPage_ == PAGE_POINTS) {
                 pointsMapView_ = !pointsMapView_;
-                ShowWindow(listBox_, pointsMapView_ ? SW_HIDE : SW_SHOW);
-                ShowWindow(detailBox_, pointsMapView_ ? SW_HIDE : SW_SHOW);
+                // 两个页面都是自绘，列表控件始终隐藏，避免盖住绘制内容
+                ShowWindow(listBox_, SW_HIDE);
+                ShowWindow(detailBox_, SW_HIDE);
                 // 切换按钮文字
                 SetWindowTextW(actionBtns_[4], pointsMapView_ ? L"📍 切文字版" : L"🗺 切地图版");
-                setStatus(pointsMapView_ ? L"🗺 地图视图：红点为投喂点位" : L"📋 文字视图：选择点位查看详情");
+                setStatus(pointsMapView_ ? L"🗺 地图视图：红点为投喂点位" : L"📋 文字视图：点卡片选中点位");
             }
             refreshPage();
             break;
