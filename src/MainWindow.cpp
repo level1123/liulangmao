@@ -1304,13 +1304,13 @@ bool MainWindow::mapMarkerPos(int slide, int idx, POINT& out) const {
     if (img.right - img.left <= 0) return false;
     // 两张地图比例不同，同一批点位在各自图上各存一套相对坐标
     static const double relX[2][11] = {
-        // 横版校园地图
-        { 0.30, 0.62, 0.40, 0.25, 0.55, 0.70, 0.80, 0.65, 0.15, 0.88, 0.47 },
+        // 横版校园地图：按图上真实位置对齐（北区宿舍群 / 食源餐厅 / 图书馆 / 实验楼 / 操场 / 南区）
+        { 0.655, 0.335, 0.255, 0.245, 0.262, 0.685, 0.318, 0.745, 0.598, 0.605, 0.705 },
         // 竖版猫咪生活地图
         { 0.34, 0.62, 0.28, 0.20, 0.52, 0.44, 0.70, 0.58, 0.36, 0.76, 0.50 },
     };
     static const double relY[2][11] = {
-        { 0.55, 0.30, 0.75, 0.85, 0.50, 0.40, 0.25, 0.60, 0.34, 0.66, 0.12 },
+        { 0.055, 0.615, 0.295, 0.615, 0.560, 0.165, 0.665, 0.615, 0.062, 0.715, 0.555 },
         { 0.30, 0.16, 0.63, 0.80, 0.46, 0.36, 0.68, 0.87, 0.90, 0.42, 0.09 },
     };
     out.x = img.left + (int)((img.right - img.left) * relX[slide][idx]);
@@ -1463,23 +1463,10 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
                 int rr = hot ? 14 : 12;
                 Ellipse(hdc, px - rr, py - rr, px + rr, py + rr);
                 DeleteObject(mk); DeleteObject(pen);
-                wstring label = wstring(L"#") + to_wstring(pts[k]->id()) + L" " + widen(pts[k]->name());
-                // 横版图空间大：标签常显；竖版图窄：圆点里写编号，名字交给弹出的信息卡
-                if (i == 0) {
-                    RECT lr;
-                    if (px + 165 <= img.right) {
-                        lr = { px + 15, py - 11, px + 165, py + 11 };
-                    } else {
-                        lr = { px - 165, py - 11, px - 15, py + 11 };
-                    }
-                    drawRoundRect(hdc, lr, clrCard, hot ? clrWarn : RGB(0xEF, 0xDF, 0xD0), 9);
-                    drawText(hdc, lr, label, clrText, 11, true,
-                             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-                } else {
-                    RECT nr{ px - 11, py - 11, px + 11, py + 11 };
-                    drawText(hdc, nr, to_wstring(pts[k]->id()), RGB(0xFF, 0xFF, 0xFF), 10, true,
-                             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                }
+                // 两张地图统一：圆圈里只写点位编号，名称交给悬停弹出的信息卡
+                RECT nr{ px - 11, py - 11, px + 11, py + 11 };
+                drawText(hdc, nr, to_wstring(pts[k]->id()), RGB(0xFF, 0xFF, 0xFF), 10, true,
+                         DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
         }
 

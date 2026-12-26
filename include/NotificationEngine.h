@@ -19,7 +19,8 @@ public:
     explicit NotificationEngine(const Repository<FeedingPoint>& points)
         : points_(points) {}
 
-    static const int MAX_ALERTS = 10;
+    // 上限要能装下全部点位提醒 + 猫咪健康提醒，否则条数被截断会让统计数字和实际不符
+    static const int MAX_ALERTS = 40;
 
     // 生成提醒列表；today 格式 YYYY-MM-DD
     std::vector<std::string> generate(const std::string& today,
