@@ -84,6 +84,7 @@ private:
     int  recScroll_ = 0;           // 投喂流水页滚动的行偏移
     int  ptScroll_ = 0;            // 投喂点位页滚动的行偏移
     int  catScroll_ = 0;           // 猫咪档案页滚动的行偏移
+    int  hoverPid_ = -1;           // 地图版鼠标悬停的点位 id（-1 表示没悬停）
 
     // ---- 控件 ----
     HWND navBtns_[NAV_COUNT]    = {};
@@ -147,6 +148,9 @@ private:
     int  catRowsPerPage(const RECT& rc) const;              // 猫咪档案页一屏可显示的行数（2 列）
     int  catCardHeight(const RECT& rc) const;               // 猫咪卡片高度（按可视高度拉伸填满）
     int  pointCardHeight(const RECT& rc) const;             // 点位卡片高度（按可视高度拉伸填满）
+    RECT contentRect() const;                              // 内容区矩形（扣掉标题栏/工具栏/状态栏），绘制与命中共用
+    bool mapMarkerPos(const RECT& rc, int idx, POINT& out) const;   // 地图版第 idx 个点位标记的中心坐标
+    void onPointsMapHover(int x, int y);                    // 地图版鼠标悬停：更新 hoverPid_
     void onAdd();
     void onEdit();
     void onDelete();

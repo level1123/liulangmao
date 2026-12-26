@@ -368,6 +368,21 @@ void MainWindow::switchPage(Page p) {
     for (int i = 0; i < NAV_COUNT; ++i)
         if (navBtns_[i]) InvalidateRect(navBtns_[i], nullptr, TRUE);
 
+    // 进入猫咪档案页时，若已选中的猫不在当前屏，自动滚到它所在的那一屏
+    if (p == PAGE_CATS && selectedCatId_ > 0) {
+        auto& cats = app_.cats().all();
+        for (size_t i = 0; i < cats.size(); ++i) {
+            if (cats[i]->id() != selectedCatId_) continue;
+            RECT crc = contentRect();
+            int rows = catRowsPerPage(crc);
+            int visibleRow = (int)i / 2;
+            if (rows > 0 && (visibleRow < catScroll_ || visibleRow >= catScroll_ + rows))
+                catScroll_ = visibleRow - rows + 1;    // 让该行落在当前屏最后一行
+            if (catScroll_ < 0) catScroll_ = 0;
+            break;
+        }
+    }
+
     refreshPage();
 }
 
@@ -606,6 +621,50 @@ void MainWindow::drawDashboard(HDC hdc, RECT rc) {
     }
 }
 
+bool MainWindow::mapMarkerPos(const RECT& rc, int idx, POINT& out) const {
+    if (!campusMap_ || idx < 0 || idx >= 8) return false;
+    int contentX = sidebarW_, contentY = titleBarH_;
+    int contentH = rc.bottom - contentY - toolBarH_ - statusBarH_;
+    RECT mapRc;
+    mapRc.left   = contentX + margin_;
+    mapRc.top    = contentY + margin_;
+    mapRc.right  = rc.right - margin_;
+    mapRc.bottom = contentY + contentH - 50;
+    int mw = campusMap_->GetWidth();
+    int mh = campusMap_->GetHeight();
+    if (mw <= 0 || mh <= 0) return false;
+    double scale = min((double)(mapRc.right - mapRc.left) / mw,
+                       (double)(mapRc.bottom - mapRc.top) / mh);
+    int dx = mapRc.left + ((mapRc.right - mapRc.left) - (int)(mw * scale)) / 2;
+    int dy = mapRc.top + ((mapRc.bottom - mapRc.top) - (int)(mh * scale)) / 2;
+    static const double relX[8] = { 0.30, 0.62, 0.40, 0.25, 0.55, 0.70, 0.80, 0.65 };
+    static const double relY[8] = { 0.55, 0.30, 0.75, 0.85, 0.50, 0.40, 0.25, 0.60 };
+    out.x = dx + (int)(mw * relX[idx] * scale);
+    out.y = dy + (int)(mh * relY[idx] * scale);
+    return true;
+}
+
+// 地图版：鼠标移到某个点位圆点上就带出该点位的信息卡
+void MainWindow::onPointsMapHover(int x, int y) {
+    if (currentPage_ != PAGE_POINTS || !pointsMapView_) {
+        if (hoverPid_ != -1) { hoverPid_ = -1; InvalidateRect(hwnd_, nullptr, TRUE); }
+        return;
+    }
+    RECT rc = contentRect();
+    auto& pts = app_.points().all();
+    int found = -1;
+    for (size_t i = 0; i < pts.size() && i < 8; ++i) {
+        POINT p;
+        if (!mapMarkerPos(rc, (int)i, p)) continue;
+        int dx = x - p.x, dy = y - p.y;
+        if (dx * dx + dy * dy <= 22 * 22) { found = pts[i]->id(); break; }
+    }
+    if (found != hoverPid_) {
+        hoverPid_ = found;
+        InvalidateRect(hwnd_, nullptr, TRUE);
+    }
+}
+
 // 点位页：文字版（列表）/ 地图版（校园地图 + 点位标记）
 void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
     int contentX = sidebarW_;
@@ -615,42 +674,120 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
 
     if (pointsMapView_) {
         // ===== 地图版：全屏地图 + 点位标记 =====
-        RECT mapRc;
-        mapRc.left   = contentX + margin_;
-        mapRc.top    = contentY + margin_;
-        mapRc.right  = rc.right - margin_;
-        mapRc.bottom = contentY + contentH - 50;
-        drawRoundRect(hdc, mapRc, clrCard, clrGold, 12);
+        RECT areaRc;
+        areaRc.left   = contentX + margin_;
+        areaRc.top    = contentY + margin_;
+        areaRc.right  = rc.right - margin_;
+        areaRc.bottom = contentY + contentH - 50;
+        // 卡片只包住地图图片本身（按原图比例居中），避免左右留出白边
+        RECT mapRc = areaRc;
         if (campusMap_) {
             int mw = campusMap_->GetWidth();
             int mh = campusMap_->GetHeight();
-            double scale = min((double)(mapRc.right - mapRc.left) / mw,
-                               (double)(mapRc.bottom - mapRc.top) / mh);
-            int dw = (int)(mw * scale), dh = (int)(mh * scale);
-            int dx = mapRc.left + ((mapRc.right - mapRc.left) - dw) / 2;
-            int dy = mapRc.top + ((mapRc.bottom - mapRc.top) - dh) / 2;
+            if (mw > 0 && mh > 0) {
+                double scale = min((double)(areaRc.right - areaRc.left) / mw,
+                                   (double)(areaRc.bottom - areaRc.top) / mh);
+                int dw = (int)(mw * scale), dh = (int)(mh * scale);
+                int dx = areaRc.left + ((areaRc.right - areaRc.left) - dw) / 2;
+                int dy = areaRc.top + ((areaRc.bottom - areaRc.top) - dh) / 2;
+                mapRc = { dx, dy, dx + dw, dy + dh };
+            }
+        }
+        drawRoundRect(hdc, mapRc, clrCard, clrGold, 12);
+        if (campusMap_) {
             drawBitmapScaled(hdc, campusMap_, mapRc);
 
             // 8 个点位标记
             auto& pts = app_.points().all();
-            double relX[8] = { 0.30, 0.62, 0.40, 0.25, 0.55, 0.70, 0.80, 0.65 };
-            double relY[8] = { 0.55, 0.30, 0.75, 0.85, 0.50, 0.40, 0.25, 0.60 };
             for (size_t i = 0; i < pts.size() && i < 8; ++i) {
-                int px = dx + (int)(mw * relX[i] * scale);
-                int py = dy + (int)(mh * relY[i] * scale);
+                POINT mp;
+                if (!mapMarkerPos(rc, (int)i, mp)) break;
+                int px = mp.x, py = mp.y;
+                bool hot = (hoverPid_ == pts[i]->id());
+                if (hot) {
+                    // 悬停：外圈柔光
+                    HBRUSH glow = CreateSolidBrush(RGB(0xFB, 0xE7, 0xD8));
+                    HPEN gpen = CreatePen(PS_SOLID, 1, RGB(0xFB, 0xE7, 0xD8));
+                    SelectObject(hdc, glow); SelectObject(hdc, gpen);
+                    Ellipse(hdc, px - 20, py - 20, px + 20, py + 20);
+                    DeleteObject(glow); DeleteObject(gpen);
+                }
                 HBRUSH mk = CreateSolidBrush(clrWarn);
                 HPEN pen = CreatePen(PS_SOLID, 2, RGB(0xFF, 0xFF, 0xFF));
                 SelectObject(hdc, mk); SelectObject(hdc, pen);
-                Ellipse(hdc, px - 12, py - 12, px + 12, py + 12);
+                int rr = hot ? 14 : 12;
+                Ellipse(hdc, px - rr, py - rr, px + rr, py + rr);
                 DeleteObject(mk); DeleteObject(pen);
                 wstring label = wstring(L"#") + to_wstring(pts[i]->id()) + L" " + widen(pts[i]->name());
-                RECT lr; lr.left = px + 15; lr.top = py - 12; lr.right = px + 160; lr.bottom = py + 12;
-                drawText(hdc, lr, label, RGB(0xFF, 0xFF, 0xFF), 11, true, DT_LEFT | DT_VCENTER);
+                // 白色小胶囊标签，避免白字压在浅色地图上看不清
+                RECT lr; lr.left = px + 15; lr.top = py - 11; lr.right = px + 150; lr.bottom = py + 11;
+                drawRoundRect(hdc, lr, clrCard, hot ? clrWarn : RGB(0xEF, 0xDF, 0xD0), 9);
+                drawText(hdc, lr, label, clrText, 11, true,
+                         DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
+
+            // 悬停信息卡（跟随悬停的点位）
+            if (hoverPid_ > 0) {
+                const FeedingPoint* hp = nullptr;
+                int hi = -1;
+                for (size_t i = 0; i < pts.size() && i < 8; ++i)
+                    if (pts[i]->id() == hoverPid_) { hp = pts[i].get(); hi = (int)i; break; }
+                POINT mp;
+                if (hp && hi >= 0 && mapMarkerPos(rc, hi, mp)) {
+                    int bw = 232, bh = 108;
+                    int bx = mp.x + 26, by = mp.y - bh / 2;
+                    if (bx + bw > mapRc.right - 12) bx = mp.x - 26 - bw;   // 右边放不下就放左边
+                    if (by < mapRc.top + 12) by = mapRc.top + 12;
+                    if (by + bh > mapRc.bottom - 12) by = mapRc.bottom - 12 - bh;
+                    RECT cr{ bx, by, bx + bw, by + bh };
+                    // 阴影感的双层圆角卡
+                    RECT sh = cr; OffsetRect(&sh, 2, 3);
+                    drawRoundRect(hdc, sh, RGB(0xEE, 0xDD, 0xCC), RGB(0xEE, 0xDD, 0xCC), 14);
+                    drawRoundRect(hdc, cr, clrCard, clrGold, 14);
+
+                    RECT nr{ cr.left + 16, cr.top + 12, cr.right - 16, cr.top + 34 };
+                    drawText(hdc, nr, widen(hp->name()), clrText, 15, true,
+                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    RECT lr{ cr.left + 16, cr.top + 34, cr.right - 16, cr.top + 54 };
+                    drawText(hdc, lr, widen(hp->location()), clrTextLt, 12, false,
+                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                    int pct = hp->stockPercent();
+                    RECT sr{ cr.left + 16, cr.top + 58, cr.right - 16, cr.top + 74 };
+                    drawText(hdc, sr, L"🍚 库存 " + to_wstring(hp->stockG()) + L" / " +
+                             to_wstring(hp->capacityG()) + L" g（" + to_wstring(pct) + L"%）",
+                             hp->needsRefill() ? clrWarn : clrText, 12, false,
+                             DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    RECT bar{ cr.left + 16, cr.top + 76, cr.right - 16, cr.top + 84 };
+                    drawRoundRect(hdc, bar, RGB(0xF0, 0xE1, 0xD4), RGB(0xF0, 0xE1, 0xD4), 4);
+                    int fw = (bar.right - bar.left) * pct / 100;
+                    if (fw > 3) {
+                        COLORREF fc = hp->needsRefill() ? clrWarn : clrGold;
+                        RECT fb{ bar.left, bar.top, bar.left + fw, bar.bottom };
+                        drawRoundRect(hdc, fb, fc, fc, 4);
+                    }
+
+                    wstring rt = hp->risk() == FeedingPoint::LOW ? L"低风险"
+                               : (hp->risk() == FeedingPoint::MEDIUM ? L"中风险" : L"高风险");
+                    RECT rp{ cr.left + 16, cr.top + 88, cr.left + 74, cr.top + 104 };
+                    COLORREF tone = hp->risk() == FeedingPoint::LOW ? clrGreen
+                                  : (hp->risk() == FeedingPoint::MEDIUM ? clrGold : clrWarn);
+                    drawRoundRect(hdc, rp, clrCardBg, tone, 8);
+                    drawText(hdc, rp, rt, tone == clrGold ? RGB(0xB2, 0x8B, 0x5C) : tone, 11, true,
+                             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    RECT kr{ cr.left + 82, cr.top + 88, cr.right - 16, cr.top + 104 };
+                    wstring who = hp->keeper().empty() ? wstring(L"👤 待认领")
+                                                       : (L"👤 " + widen(hp->keeper()));
+                    if (!hp->lastFeedDate().empty()) who += L" · 最近 " + widen(hp->lastFeedDate());
+                    drawText(hdc, kr, who, clrTextLt, 11, false,
+                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                }
             }
         }
-        RECT tr; tr.left = contentX + margin_; tr.top = contentY + contentH - 40;
-        tr.right = rc.right - margin_; tr.bottom = contentY + contentH - 10;
-        drawText(hdc, tr, L"🗺 地图版：红点为投喂点位 · 点工具栏「📍 切文字版」返回列表",
+        // 提示条紧跟地图卡片，避免下方留出空白
+        RECT tr; tr.left = contentX + margin_; tr.top = mapRc.bottom + 6;
+        tr.right = rc.right - margin_; tr.bottom = tr.top + 22;
+        drawText(hdc, tr, L"🗺 地图版：红点为投喂点位 · 鼠标移到圆点看详情 · 点工具栏「📍 切文字版」返回列表",
                  clrTextLt, 12, false, DT_CENTER | DT_VCENTER);
     } else {
         // ===== 文字版：整条总览带 + 点位卡片网格（与其他页面布局区分）=====
@@ -838,7 +975,7 @@ int MainWindow::pointCardHeight(const RECT& rc) const {
 // 点位页：点击卡片选中
 void MainWindow::onPointsPageClick(int x, int y) {
     if (currentPage_ != PAGE_POINTS || pointsMapView_) return;
-    RECT rc; GetClientRect(hwnd_, &rc);
+    RECT rc = contentRect();
     auto& pts = app_.points().all();
     int per = pointsCardsPerPage(rc);
     for (int shown = 0; shown < per; ++shown) {
@@ -870,6 +1007,15 @@ RECT MainWindow::catCardRect(const RECT& rc, int idx) const {
     cr.right  = cr.left + cardW;
     cr.bottom = cr.top + cardH;
     return cr;
+}
+
+// 内容区矩形：绘制时传进来的 rc 已扣掉标题栏/工具栏/状态栏，
+// 滚轮与点击命中必须用同一套坐标，否则行数/卡片高度算出来不一致
+RECT MainWindow::contentRect() const {
+    RECT rc; GetClientRect(hwnd_, &rc);
+    rc.top = titleBarH_;
+    rc.bottom -= toolBarH_ + statusBarH_;
+    return rc;
 }
 
 int MainWindow::catRowsPerPage(const RECT& rc) const {
@@ -1134,7 +1280,7 @@ int MainWindow::recordsRowsPerPage(const RECT& rc) const {
 // 投喂流水页：点击行选中
 void MainWindow::onRecordsPageClick(int x, int y) {
     if (currentPage_ != PAGE_RECORDS) return;
-    RECT rc; GetClientRect(hwnd_, &rc);
+    RECT rc = contentRect();
     auto& recs = app_.records().all();
     int total = (int)recs.size();
     int rows = recordsRowsPerPage(rc);
@@ -1493,7 +1639,7 @@ int MainWindow::selectedId() const {
 // 猫咪档案页：点击卡片命中选中
 void MainWindow::onCatsPageClick(int x, int y) {
     if (currentPage_ != PAGE_CATS) return;
-    RECT rc; GetClientRect(hwnd_, &rc);
+    RECT rc = contentRect();
     auto& cats = app_.cats().all();
     int rows = catRowsPerPage(rc);
     for (int i = catScroll_ * 2; i < (int)cats.size() && i < (catScroll_ + rows) * 2; ++i) {
@@ -1521,6 +1667,7 @@ void MainWindow::onActionClicked(int actId) {
             // 点位页：专门切换文字版/地图版
             if (currentPage_ == PAGE_POINTS) {
                 pointsMapView_ = !pointsMapView_;
+                hoverPid_ = -1;
                 // 两个页面都是自绘，列表控件始终隐藏，避免盖住绘制内容
                 ShowWindow(listBox_, SW_HIDE);
                 ShowWindow(detailBox_, SW_HIDE);
@@ -1679,8 +1826,15 @@ void MainWindow::showCatDialog(bool editing, int catId) {
             app_.addCat(narrow(r[0]), narrow(r[1]), narrow(r[2]),
                         health, steril, narrow(r[5]), narrow(r[6]), narrow(r[7]));
             app_.save();
+            // 新增后自动选中新猫咪，并把列表滚到最后一屏，否则新档案可能在下面看不到
+            if (!app_.cats().all().empty()) selectedCatId_ = app_.cats().all().back()->id();
+            RECT crc = contentRect();
+            int rows = catRowsPerPage(crc);
+            int totalRows = ((int)app_.cats().size() + 1) / 2;
+            catScroll_ = totalRows - rows;
+            if (catScroll_ < 0) catScroll_ = 0;
             refreshPage();
-            setStatus(L"✅ 猫咪档案已添加并保存");
+            setStatus(L"✅ 猫咪档案已添加并保存（已翻到新档案所在页）");
         } catch (const AppException& ex) {
             MessageBoxW(hwnd_, widen(ex.what()).c_str(), L"添加失败", MB_OK | MB_ICONERROR);
         }
@@ -1831,6 +1985,23 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             if (self) self->recalcLayout();
             return 0;
         }
+        case WM_MOUSEMOVE: {
+            // 地图版：鼠标移到点位圆点上就显示该点位的信息
+            if (self) {
+                int mx = (int)(short)LOWORD(lp), my = (int)(short)HIWORD(lp);
+                TRACKMOUSEEVENT tme{ sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0 };
+                TrackMouseEvent(&tme);
+                self->onPointsMapHover(mx, my);
+            }
+            break;
+        }
+        case WM_MOUSELEAVE: {
+            if (self && self->hoverPid_ != -1) {
+                self->hoverPid_ = -1;
+                InvalidateRect(hwnd, nullptr, TRUE);
+            }
+            return 0;
+        }
         case WM_LBUTTONDOWN: {
             // 猫咪档案 / 投喂流水 / 投喂点位页都是自绘的，需要自己做点击命中
             if (self) {
@@ -1844,7 +2015,7 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         case WM_MOUSEWHEEL: {
             // 投喂流水页：滚轮翻页
             if (self && self->currentPage_ == PAGE_RECORDS) {
-                RECT rc; GetClientRect(hwnd, &rc);
+                RECT rc = self->contentRect();
                 int delta = GET_WHEEL_DELTA_WPARAM(wp);
                 int total = (int)self->app_.records().size();
                 int rows = self->recordsRowsPerPage(rc);
@@ -1856,7 +2027,7 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             }
             // 猫咪档案页：滚轮按行翻页（2 列卡片）
             if (self && self->currentPage_ == PAGE_CATS) {
-                RECT rc; GetClientRect(hwnd, &rc);
+                RECT rc = self->contentRect();
                 int delta = GET_WHEEL_DELTA_WPARAM(wp);
                 int totalRows = ((int)self->app_.cats().size() + 1) / 2;
                 int rows = self->catRowsPerPage(rc);
@@ -1868,7 +2039,7 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             }
             // 投喂点位页（文字版）：滚轮翻页
             if (self && self->currentPage_ == PAGE_POINTS && !self->pointsMapView_) {
-                RECT rc; GetClientRect(hwnd, &rc);
+                RECT rc = self->contentRect();
                 int delta = GET_WHEEL_DELTA_WPARAM(wp);
                 int totalRows = ((int)self->app_.points().size() + 2) / 3;
                 int rows = self->pointsCardsPerPage(rc) / 3;
