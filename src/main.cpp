@@ -11,6 +11,17 @@
 #pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
+    // 高分屏（含 4K / 系统缩放 125%~200%）下声明 DPI 感知：
+    // 不再让系统把整窗位图拉伸，文字、线条、图案都按真实像素渲染，边缘才清晰
+    {
+        HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        if (user32) {
+            typedef BOOL (WINAPI* SetCtxFn)(HANDLE);
+            auto setCtx = (SetCtxFn)GetProcAddress(user32, "SetProcessDpiAwarenessContext");
+            if (setCtx) setCtx((HANDLE)-4);          // PER_MONITOR_AWARE_V2
+            else SetProcessDPIAware();               // 老系统兜底
+        }
+    }
     // 自动切换工作目录到 exe 所在目录的上级（exe 在 bin\，数据在项目根的 data\）
     // 解决双击 bin\StrayCatFeeding.exe 时找不到 data/图片/ 的问题
     {

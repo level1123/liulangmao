@@ -1,4 +1,4 @@
-#include "MainWindow.h"
+﻿#include "MainWindow.h"
 #include "CsvStore.h"
 #include <commctrl.h>
 #include <shellapi.h>
@@ -8,9 +8,11 @@
 #include <algorithm>
 #include <ctime>
 #include <math.h>
+#include <mmsystem.h>
 
 #pragma comment(lib, "msimg32.lib")   // GradientFill / AlphaBlend
 #pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "winmm.lib")     // MCI：背景音乐循环播放
 
 using namespace std;
 using namespace Gdiplus;
@@ -192,7 +194,29 @@ MainWindow::MainWindow(HINSTANCE hInst, AppController& app)
 }
 
 MainWindow::~MainWindow() {
+    // 先关掉背景音乐，再销毁窗口
+    mciSendStringW(L"stop bgm", nullptr, 0, nullptr);
+    mciSendStringW(L"close bgm", nullptr, 0, nullptr);
     if (hwnd_) DestroyWindow(hwnd_);
+}
+
+// 背景音乐：用 MCI 打开 data/bgm.mp3，repeat 参数实现无限循环
+void MainWindow::startBgm() {
+    mciSendStringW(L"close bgm", nullptr, 0, nullptr);
+    MCIERROR err = mciSendStringW(L"open \"data/bgm.mp3\" type mpegvideo alias bgm",
+                                  nullptr, 0, nullptr);
+    if (err != 0) {
+        // 兜底：按 exe 所在目录找一遍（从 bin 目录直接双击运行时也能响）
+        wchar_t exePath[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        wstring p = exePath;
+        size_t pos = p.find_last_of(L"\\/");
+        if (pos != wstring::npos) {
+            wstring cmd = L"open \"" + p.substr(0, pos) + L"/../data/bgm.mp3\" type mpegvideo alias bgm";
+            err = mciSendStringW(cmd.c_str(), nullptr, 0, nullptr);
+        }
+    }
+    if (err == 0) mciSendStringW(L"play bgm repeat", nullptr, 0, nullptr);
 }
 
 wstring MainWindow::widen(const string& s) {
@@ -226,9 +250,18 @@ bool MainWindow::create() {
     wc.hIcon         = LoadIcon(nullptr, IDI_APPLICATION);
     RegisterClassExW(&wc);
 
-    int W = 1200, H = 800;
-    int x = (GetSystemMetrics(SM_CXSCREEN) - W) / 2;
-    int y = (GetSystemMetrics(SM_CYSCREEN) - H) / 2;
+    // 按系统 DPI 放大初始窗口：高分屏（4K / 缩放 125%~200%）下界面不会变小，
+    // 而且是真实像素渲染（非系统位图拉伸），文字与线条才清晰
+    int dpi = 96;
+    HDC screenDc = GetDC(nullptr);
+    if (screenDc) { dpi = GetDeviceCaps(screenDc, LOGPIXELSX); ReleaseDC(nullptr, screenDc); }
+    if (dpi < 96) dpi = 96;
+    int W = MulDiv(1200, dpi, 96), H = MulDiv(800, dpi, 96);
+    int scrW = GetSystemMetrics(SM_CXSCREEN), scrH = GetSystemMetrics(SM_CYSCREEN);
+    if (W > scrW - 40) W = scrW - 40;
+    if (H > scrH - 60) H = scrH - 60;
+    int x = (scrW - W) / 2;
+    int y = (scrH - H) / 2;
 
     hwnd_ = CreateWindowExW(0, cls,
         L"流浪猫投喂点位记录系统 · Stray Cat Feeding Hub",
@@ -239,6 +272,7 @@ bool MainWindow::create() {
 
     buildUI();
     loadImages();   // 加载猫咪照片与装饰图
+    setUIEnabled(false);   // 封面期间先藏起操作按钮，进入系统后再显示
     ShowWindow(hwnd_, SW_SHOW);
     UpdateWindow(hwnd_);
     return true;
@@ -324,7 +358,7 @@ void MainWindow::buildUI() {
     // 列表字体
     HFONT hf = CreateFontW(16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        DEFAULT_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei");
+        CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei");
     SendMessageW(listBox_, WM_SETFONT, (WPARAM)hf, TRUE);
     SendMessageW(detailBox_, WM_SETFONT, (WPARAM)hf, TRUE);
 
@@ -341,6 +375,9 @@ void MainWindow::buildUI() {
     recalcLayout();
     InvalidateRect(hwnd_, nullptr, TRUE);
     UpdateWindow(hwnd_);
+
+    // 背景音乐：随窗口启动循环播放
+    startBgm();
 }
 
 // ------------------------------------------------------------
@@ -411,7 +448,7 @@ void MainWindow::recalcLayout() {
     if (statusFontH < 9) statusFontH = 9;
     HFONT hfNewStatus = CreateFontW(statusFontH, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        DEFAULT_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei");
+        CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei");
     SendMessageW(statusBar_, WM_SETFONT, (WPARAM)hfNewStatus, TRUE);
     if (uiFontStatus_) DeleteObject(uiFontStatus_);
     uiFontStatus_ = hfNewStatus;
@@ -859,13 +896,15 @@ void MainWindow::drawDashboard(HDC hdc, RECT rc) {
     drawText(hdc, bigS, L"克 · 累计投喂 " + to_wstring(st.totalRecords()) + L" 次", clrTextLt, 11,
              false, DT_LEFT | DT_VCENTER);
     RECT b1{ gA.left + 16, gA.bottom - 44, gA.left + 148, gA.bottom - 12 };
-    fillAlpha(hdc, b1, clrAccentDk, 235, 16);
+    // 浅珊瑚渐层打底 + 深色字：比原来的「珊瑚底 + 白字」看得更清楚（对应「白字改黑字」）
+    drawGradRound(hdc, b1, RGB(0xFC, 0xE3, 0xD6), RGB(0xF6, 0xCB, 0xB9), 16);
     // 按钮里只放中文：带 emoji 的混排会让整行行高变大，文字看起来偏上
-    drawText(hdc, b1, L"去投喂", RGB(0xFF, 0xFF, 0xFF), 12, true, DT_CENTER | DT_VCENTER);
+    drawText(hdc, b1, L"去投喂", clrText, 12, true, DT_CENTER | DT_VCENTER);
     dashJumpRects_.push_back(b1); dashJumpPages_.push_back(PAGE_POINTS);
     RECT b2{ b1.right + 10, b1.top, b1.right + 126, b1.bottom };
-    fillAlpha(hdc, b2, RGB(0xFF, 0xFF, 0xFF), 215, 16);
-    drawText(hdc, b2, L"看流水", clrText, 12, false, DT_CENTER | DT_VCENTER);
+    // 「看流水」也做成同款按钮：白底 + 珊瑚细边，和左边实心渐层按钮成组
+    drawRoundRect(hdc, b2, RGB(0xFF, 0xFF, 0xFF), RGB(0xE8, 0xBB, 0xA9), 16);
+    drawText(hdc, b2, L"看流水", clrAccentDk, 12, true, DT_CENTER | DT_VCENTER);
     dashJumpRects_.push_back(b2); dashJumpPages_.push_back(PAGE_RECORDS);
 
     // ========== 卡 2：2x2 统计小卡 ==========
@@ -1351,7 +1390,9 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
             fillAlpha(hdc, sh, RGB(0xD9, 0xB8, 0x8F), 55, 16);
             drawRoundRect(hdc, card, clrCard, clrGold, 12);
             if (bmp) {
-                HRGN imgRgn = CreateRoundRectRgn(img.left, img.top, img.right + 1, img.bottom + 1, 14, 14);
+                // 位图在 MM_TEXT 下按物理像素绘制，裁切区也必须换算成物理像素，否则会把图裁掉一截
+                HRGN imgRgn = CreateRoundRectRgn(px(img.left), py(img.top),
+                                                 px(img.right) + 1, py(img.bottom) + 1, 16, 16);
                 int imgSave = SaveDC(hdc);
                 ExtSelectClipRgn(hdc, imgRgn, RGN_AND);
                 drawBitmapScaled(hdc, bmp, img);
@@ -1600,36 +1641,33 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
             drawRoundRect(hdc, cr, sel ? RGB(0xFB, 0xE7, 0xD8) : clrCard,
                           sel ? clrAccent : RGB(0xEF, 0xDF, 0xD0), 16);
 
-            // 上半部分内容随卡片高度下移：图标/名称垂直居中在上半区
-            int topH = (cr.bottom - cr.top) * 55 / 100;   // 上半区高度
-            int icoCy = cr.top + topH / 2;
-            drawBadgeIcon(hdc, cr.left + 40, icoCy, 21, tone, 601 + i * 7);
+            // 卡片内改用「上密下稳」的固定节奏：头部贴顶、统计居中、标签贴底，消掉中间空档
+            drawBadgeIcon(hdc, cr.left + 40, cr.top + 46, 21, tone, 601 + i * 7);
 
-            RECT nr{ cr.left + 74, icoCy - 24, cr.right - 14, icoCy + 2 };
+            RECT nr{ cr.left + 74, cr.top + 26, cr.right - 14, cr.top + 54 };
             drawText(hdc, nr, widen(p->name()), clrText, 16, true,
                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            RECT lr{ cr.left + 74, icoCy + 2, cr.right - 14, icoCy + 24 };
+            RECT lr{ cr.left + 74, cr.top + 54, cr.right - 14, cr.top + 76 };
             drawText(hdc, lr, widen(p->location()), clrTextLt, 12, false,
                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-            // 下半部分内容锚定卡片底部
-            int by = cr.bottom;
-            RECT dv{ cr.left + 16, cr.top + topH + 6, cr.right - 16, cr.top + topH + 7 };
+            // 头部与统计之间的细分隔线
+            RECT dv{ cr.left + 16, cr.top + 90, cr.right - 16, cr.top + 91 };
             HBRUSH db = CreateSolidBrush(RGB(0xF6, 0xEA, 0xDF));
             FillRect(hdc, &dv, db);
             DeleteObject(db);
 
             int pct = p->stockPercent();
-            // 卡片中部：该点位的投喂统计（填充中部空白，信息更有价值）
+            // 该点位的投喂统计
             int feeds = 0, grams = 0;
             for (auto& r : app_.records().all()) {
                 if (r->pointId() == p->id()) { ++feeds; grams += r->grams(); }
             }
-            int midTop = cr.top + topH;
-            RECT mcR{ cr.left + 18, midTop + 8, cr.right - 18, midTop + 30 };
+            RECT mcR{ cr.left + 18, cr.top + 100, cr.right - 18, cr.top + 122 };
             drawText(hdc, mcR, L"🍚 累计投喂 " + to_wstring(feeds) + L" 次 · " + to_wstring(grams) + L" g",
                      clrTextLt, 12, false, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            int stockTop = by - 66;
+
+            int stockTop = cr.top + 128;
             RECT sr{ cr.left + 18, stockTop, cr.right - 58, stockTop + 20 };
             drawText(hdc, sr, L"库存 " + to_wstring(p->stockG()) + L" / " +
                      to_wstring(p->capacityG()) + L" g", clrText, 12, true,
@@ -1638,7 +1676,7 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
             drawText(hdc, pr, to_wstring(pct) + L"%", p->needsRefill() ? clrWarn : clrTextLt, 12, true,
                      DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
-            RECT bar{ cr.left + 18, by - 42, cr.right - 18, by - 32 };
+            RECT bar{ cr.left + 18, stockTop + 26, cr.right - 18, stockTop + 36 };
             drawRoundRect(hdc, bar, RGB(0xF0, 0xE1, 0xD4), RGB(0xF0, 0xE1, 0xD4), 5);
             int fillW = (bar.right - bar.left) * pct / 100;
             if (fillW > 3) {
@@ -1647,21 +1685,24 @@ void MainWindow::drawPointsPage(HDC hdc, RECT rc) {
                 drawRoundRect(hdc, fb, fc, fc, 5);
             }
 
+            // 底部标签：贴底，与进度条之间只留 18px
+            int chipTop = cr.bottom - 38;
+            if (chipTop < bar.bottom + 18) chipTop = bar.bottom + 18;
             wstring rt = L"低风险";
             if (p->risk() == FeedingPoint::MEDIUM) rt = L"中风险";
             else if (p->risk() == FeedingPoint::HIGH) rt = L"高风险";
-            RECT rp2{ cr.left + 18, by - 26, cr.left + 82, by - 6 };
+            RECT rp2{ cr.left + 18, chipTop, cr.left + 82, chipTop + 22 };
             drawRoundRect(hdc, rp2, clrCardBg, tone, 10);
             drawText(hdc, rp2, rt, tone == clrGold ? RGB(0xB2, 0x8B, 0x5C) : tone, 11, true,
                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
             if (!p->keeper().empty()) {
-                RECT kp{ cr.left + 88, by - 26, cr.left + 176, by - 6 };
+                RECT kp{ cr.left + 88, chipTop, cr.left + 176, chipTop + 22 };
                 drawRoundRect(hdc, kp, clrCardBg, clrGold, 10);
                 drawText(hdc, kp, L"👤 " + widen(p->keeper()), clrTextLt, 11, false,
                          DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             }
-            RECT dr{ cr.right - 108, by - 26, cr.right - 18, by - 6 };
+            RECT dr{ cr.right - 108, chipTop, cr.right - 18, chipTop + 22 };
             drawText(hdc, dr, p->lastFeedDate().empty() ? wstring(L"未投喂") : widen(p->lastFeedDate()),
                      clrTextLt, 11, false, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         }
@@ -2764,64 +2805,75 @@ void MainWindow::drawAboutPage(HDC hdc, RECT rc) {
     drawGradRound(hdc, rc, RGB(0xFD, 0xF7, 0xEF), RGB(0xF6, 0xDF, 0xC9), 0);
     fillAlpha(hdc, RECT{ R - W / 2 - 140, T - 90, R + 60, T + 210 },
               RGB(0xE8, 0xA1, 0x9A), 30, 220);
-    fillAlpha(hdc, RECT{ L - 120, B - 250, L + 200, B + 60 },
+    fillAlpha(hdc, RECT{ L + 12, B - 250, L + 312, B + 60 },
               RGB(0xF2, 0xC1, 0xB6), 60, 200);
 
     const int x   = L + margin_ + 18;
-    const int txR = L + (int)(W * 0.50);   // 文案列右边界
+    const int txR = L + (int)(W * 0.53);   // 文案列右边界（加宽，靠近猫一侧不空）
+    const int colW = txR - x;
+
+    // ---- 关键数据（来自真实数据源）----
+    struct StatItem { const wchar_t* label; wchar_t val[32]; };
+    StatItem stats[3];
+    stats[0].label = L"投喂点位";
+    swprintf_s(stats[0].val, L"%d", (int)app_.points().all().size());
+    stats[1].label = L"猫咪档案";
+    swprintf_s(stats[1].val, L"%d", (int)app_.cats().size());
+    stats[2].label = L"累计投喂";
+    int totalG = 0;
+    for (auto& r : app_.records().all()) totalG += r->grams();
+    swprintf_s(stats[2].val, L"%d g", totalG);
+
+    // ---- 纵向节奏：先算各块高度，再把余量均分成间距，避免某处留白过大 ----
+    const int hTag = 22, hTitle = 82, hDesc = 46, hStat = 52;
+    const int hList = 4 * 30, hTech = 22, hTip = 50, hFoot = 52;
+    int topY = T + 14;
+    int botY = B - 18;
+    int fixedH = hTag + hTitle + hDesc + hStat + hList + hTech + hTip + hFoot;
+    int gap = (botY - topY - fixedH) / 7;
+    if (gap < 8) gap = 8;
+    if (gap > 24) gap = 24;
+    int y = topY;
 
     // 2) 顶部小标签
-    RECT tag{ x, T + 18, x + 180, T + 40 };
+    RECT tag{ x, y, x + 200, y + hTag };
     drawText(hdc, tag, L"ABOUT · 关于这个小站", clrAccentDk, 12, true,
              DT_LEFT | DT_VCENTER);
+    y += hTag + gap;
 
     // 3) 主标题（两行）
-    RECT t1{ x, T + 44, txR, T + 88 };
-    drawText(hdc, t1, L"流浪猫投喂", clrText, 30, true, DT_LEFT | DT_TOP);
-    RECT t2{ x, T + 86, txR, T + 130 };
-    drawText(hdc, t2, L"点位记录系统", clrText, 30, true, DT_LEFT | DT_TOP);
+    RECT t1{ x, y, txR, y + 40 };
+    drawText(hdc, t1, L"流浪猫投喂", clrText, 28, true, DT_LEFT | DT_TOP);
+    RECT t2{ x, y + 38, txR, y + 78 };
+    drawText(hdc, t2, L"点位记录系统", clrText, 28, true, DT_LEFT | DT_TOP);
+    y += hTitle + gap;
 
     // 4) 简介
-    RECT desc{ x, T + 140, txR, T + 206 };
+    RECT desc{ x, y, txR - 8, y + hDesc };
     drawText(hdc, desc,
              L"把校园里每个投喂点的位置、库存与责任人记清楚，给每只流浪猫建立专属档案；\n"
              L"投喂流水自动汇总，库存见底与投喂超期都会即时提醒。",
              clrTextLt, 13, false, DT_LEFT | DT_TOP | DT_WORDBREAK);
+    y += hDesc + gap;
 
-    // 5) 关键数据（来自真实数据源）
-    int nPts  = (int)app_.points().all().size();
-    int nCats = (int)app_.cats().size();
-    int nRec  = (int)app_.records().all().size();
-    int totalG = 0;
-    for (auto& r : app_.records().all()) totalG += r->grams();
-    struct StatItem { const wchar_t* label; wchar_t val[32]; };
-    StatItem stats[3];
-    stats[0].label = L"投喂点位";
-    swprintf_s(stats[0].val, L"%d", nPts);
-    stats[1].label = L"猫咪档案";
-    swprintf_s(stats[1].val, L"%d", nCats);
-    stats[2].label = L"累计投喂";
-    swprintf_s(stats[2].val, L"%d g", totalG);
-
-    const int statY = T + 224;
-    const int statGap = (txR - x) / 3;
+    // 5) 关键数据：不套框，用「大数字 + 小标签 + 细分隔线」直接排在文字流里
+    const int segW = colW / 3;
     for (int i = 0; i < 3; ++i) {
-        int sx = x + i * statGap;
-        RECT v{ sx, statY, sx + statGap - 6, statY + 40 };
-        drawText(hdc, v, stats[i].val, clrAccentDk, 26, true, DT_LEFT | DT_TOP);
-        RECT l{ sx, statY + 40, sx + statGap - 6, statY + 62 };
-        drawText(hdc, l, stats[i].label, clrTextLt, 12, false, DT_LEFT | DT_TOP);
+        int sx = x + i * segW;
+        RECT v{ sx, y, sx + segW - 16, y + 34 };
+        drawText(hdc, v, stats[i].val, clrAccentDk, 24, true,
+                 DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        RECT l{ sx, y + 32, sx + segW - 16, y + 50 };
+        drawText(hdc, l, stats[i].label, clrTextLt, 11, false,
+                 DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        if (i > 0) {   // 段与段之间一根很淡的竖线
+            RECT vl{ sx - 10, y + 4, sx - 9, y + 36 };
+            HBRUSH vb = CreateSolidBrush(RGB(0xEB, 0xD4, 0xC2));
+            FillRect(hdc, &vl, vb);
+            DeleteObject(vb);
+        }
     }
-
-    // 分割细线（浅色，不是边框盒）
-    {
-        HPEN pen = CreatePen(PS_SOLID, 1, RGB(0xEC, 0xD8, 0xC6));
-        HGDIOBJ op = SelectObject(hdc, pen);
-        MoveToEx(hdc, x, statY + 76, nullptr);
-        LineTo(hdc, txR, statY + 76);
-        SelectObject(hdc, op);
-        DeleteObject(pen);
-    }
+    y += hStat + gap;
 
     // 6) 核心功能（纯文字列表，无卡片）
     const wchar_t* feats[4][2] = {
@@ -2830,22 +2882,22 @@ void MainWindow::drawAboutPage(HDC hdc, RECT rc) {
         { L"投喂流水",  L"关键词搜索 + 点位/志愿者/猫咪/日期多维筛选" },
         { L"智能提醒",  L"低库存、超期投喂自动巡检，按紧急度排序" },
     };
-    int fy = statY + 92;
     for (int i = 0; i < 4; ++i) {
-        // 圆点标记
-        fillAlpha(hdc, RECT{ x, fy + 6, x + 8, fy + 14 }, clrAccentDk, 235, 8);
-        RECT ft{ x + 18, fy, x + 96, fy + 22 };
+        fillAlpha(hdc, RECT{ x, y + 6, x + 8, y + 14 }, clrAccentDk, 235, 8);
+        RECT ft{ x + 18, y, x + 96, y + 22 };
         drawText(hdc, ft, feats[i][0], clrText, 14, true, DT_LEFT | DT_VCENTER);
-        RECT fd{ x + 100, fy, txR, fy + 22 };
+        RECT fd{ x + 100, y, txR, y + 22 };
         drawText(hdc, fd, feats[i][1], clrTextLt, 12, false, DT_LEFT | DT_VCENTER);
-        fy += 30;
+        y += 30;
     }
+    y += gap;
 
     // 7) 技术要点 + 使用小贴士（一行列举，不加框）
-    RECT tech{ x, fy + 6, txR, fy + 30 };
+    RECT tech{ x, y, txR - 8, y + hTech };
     drawText(hdc, tech, L"C++17 · 面向对象分层 · Win32 GDI 自绘 + 双缓冲 · CSV 本地持久化",
              clrTextLt, 12, false, DT_LEFT | DT_VCENTER);
-    RECT tip{ x, fy + 36, txR - 20, fy + 88 };
+    y += hTech + 6;
+    RECT tip{ x, y, txR - 20, y + hTip };
     drawText(hdc, tip,
              L"小提示：左侧导航切换页面，工具栏的「新增 / 编辑 / 删除 / 去投喂」\n"
              L"对当前页面选中的记录或点位生效，所有改动都会写回本地文件。",
@@ -2858,11 +2910,12 @@ void MainWindow::drawAboutPage(HDC hdc, RECT rc) {
         drawBitmapScaled(hdc, aboutCat_, catRc);
     }
 
-    // 9) 底部寄语 + 版本信息
-    RECT foot{ x, B - 76, txR, B - 46 };
+    // 9) 底部寄语 + 版本信息（贴底，不留空段）
+    int footY = botY - hFoot;
+    RECT foot{ x, footY, txR, footY + 30 };
     drawText(hdc, foot, L"每一次投喂，都是给流浪生命的一束光。",
              clrAccentDk, 16, true, DT_LEFT | DT_VCENTER);
-    RECT ver{ x, B - 42, txR, B - 18 };
+    RECT ver{ x, footY + 32, txR + 60, footY + 52 };
     drawText(hdc, ver, L"v1.0 · 2026 · C++ 面向对象课程设计 · 数据保存在本地 data/records.csv",
              clrTextLt, 11, false, DT_LEFT | DT_VCENTER);
 }
@@ -3223,8 +3276,87 @@ void MainWindow::showAboutDialog() {
 // 整窗绘制：背景 + 侧边栏 + 标题栏 + 内容区
 // 统一画到内存 DC（双缓冲），一次贴屏，避免选中卡片时闪烁
 // ------------------------------------------------------------
+// ===================== 启动封面 =====================
+static BOOL CALLBACK splashChildProc(HWND child, LPARAM show) {
+    ShowWindow(child, show ? SW_SHOW : SW_HIDE);
+    return TRUE;
+}
+
+void MainWindow::setUIEnabled(bool enabled) {
+    EnumChildWindows(hwnd_, splashChildProc, enabled ? 1 : 0);
+}
+
+void MainWindow::drawSplash(HDC hdc) {
+    RECT rc = clientRect();
+    int cw = rc.right - rc.left, ch = rc.bottom - rc.top;
+
+    // 底色用插画自身的奶油色（251,238,222），下方无缝衔接
+    drawGradRound(hdc, rc, RGB(0xFD, 0xF6, 0xEC), RGB(0xFB, 0xEE, 0xDE), 0);
+
+    // 插画按 2 倍左右放大居中摆放：原图只有 240x135，铺满整窗会糊
+    if (coverBmp_) {
+        int iw = coverBmp_->GetWidth(), ih = coverBmp_->GetHeight();
+        if (iw > 0 && ih > 0) {
+            int wLog = (int)(cw * 0.43);
+            int hLog = wLog * ih / iw;
+            int left = (cw - wLog) / 2, top = ch * 37 / 100;
+            int saved = SaveDC(hdc);
+            SetMapMode(hdc, MM_TEXT);
+            {
+                Gdiplus::Graphics g(hdc);
+                g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+                g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+                g.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
+                g.DrawImage(coverBmp_, px(left), py(top), px(wLog), py(hLog));
+            }
+            RestoreDC(hdc, saved);
+        }
+    }
+
+    // 标题：楷体加粗，暖褐色字 + 浅色错位阴影，读起来有手写海报的味道
+    const wchar_t* title = L"流浪猫投喂点位记录系统";
+    int ty = ch * 20 / 100;
+    HFONT ft = CreateFontW(-46, 0, 0, 0, FW_BOLD, FALSE, FALSE,
+                           FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+                           CLEARTYPE_QUALITY, DEFAULT_PITCH, L"KaiTi");
+    HGDIOBJ oldFont = SelectObject(hdc, ft);
+    SetBkMode(hdc, TRANSPARENT);
+    RECT shRc{ 3, ty + 4, cw + 3, ty + 74 };
+    SetTextColor(hdc, RGB(0xFF, 0xFB, 0xF4));
+    DrawTextW(hdc, title, -1, &shRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    RECT tmRc{ 0, ty, cw, ty + 70 };
+    SetTextColor(hdc, RGB(0x5C, 0x3E, 0x33));
+    DrawTextW(hdc, title, -1, &tmRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(hdc, oldFont);
+    DeleteObject(ft);
+
+    // 标题下的珊瑚小横条
+    int lineW = 96;
+    RECT line{ cw / 2 - lineW / 2, ty + 82, cw / 2 + lineW / 2, ty + 88 };
+    drawRoundRect(hdc, line, clrAccentDk, clrAccentDk, 3);
+
+    // 英文副标题（用手动空格做出字距感）
+    RECT sub{ 0, ty + 96, cw, ty + 118 };
+    drawText(hdc, sub, L"S T R A Y   C A T   F E E D I N G   R E C O R D S",
+             RGB(0xB2, 0x88, 0x73), 11, false, DT_CENTER | DT_VCENTER);
+
+    // 底部「点击进入」胶囊
+    int bw = 280, bh = 46;
+    RECT btn{ cw / 2 - bw / 2, ch - 132, cw / 2 + bw / 2, ch - 132 + bh };
+    fillAlpha(hdc, btn, RGB(0xFF, 0xFF, 0xFF), 232, bh / 2);
+    drawRoundRect(hdc, btn, RGB(0xF0, 0xD2, 0xC2), RGB(0xC8, 0x74, 0x60), bh / 2);
+    drawText(hdc, btn, L"点击任意处进入系统", RGB(0xB0, 0x55, 0x42), 15, true, DT_CENTER | DT_VCENTER);
+
+    RECT note{ 0, ch - 78, cw, ch - 56 };
+    drawText(hdc, note, L"🐾 背景音乐已开启 · 愿每个投喂点都有人记得",
+             RGB(0x9A, 0x74, 0x60), 12, false, DT_CENTER | DT_VCENTER);
+}
+
 void MainWindow::paintAll(HDC hdc) {
     RECT rc = clientRect();
+
+    // 启动封面：插画 + 标题，点一下才进入系统
+    if (splash_) { drawSplash(hdc); return; }
 
     // 内容底色：奶油 -> 蜜桃的柔和渐层（与仪表盘同一套底子）
     HBRUSH bg = CreateSolidBrush(clrBg);
@@ -3328,6 +3460,14 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             return 0;
         }
         case WM_LBUTTONDOWN: {
+            // 封面状态：点任意处进入系统
+            if (self && self->splash_) {
+                self->splash_ = false;
+                self->setUIEnabled(true);
+                self->switchPage(self->currentPage_);   // 按当前页恢复按钮显示范围
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             // 猫咪档案 / 投喂流水 / 投喂点位页都是自绘的，需要自己做点击命中
             if (self) {
                 int mx = (int)(short)LOWORD(lp), my = (int)(short)HIWORD(lp);
@@ -3547,7 +3687,7 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 HFONT hf = CreateFontW(self->py(15), 0, 0, 0, selected ? FW_BOLD : FW_NORMAL,
                     FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                    DEFAULT_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei");
+                    CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei");
                 HFONT old = (HFONT)SelectObject(dis->hDC, hf);
                 DrawTextW(dis->hDC, text.c_str(), -1, &dis->rcItem,
                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -3564,7 +3704,7 @@ LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 HFONT hf = CreateFontW(self->py(14), 0, 0, 0, FW_NORMAL,
                     FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                    DEFAULT_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei");
+                    CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei");
                 HFONT old = (HFONT)SelectObject(dis->hDC, hf);
                 DrawTextW(dis->hDC, text.c_str(), -1, &dis->rcItem,
                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -3645,13 +3785,20 @@ bool MainWindow::loadImages() {
         return b;
     };
 
-    // 1. 猫咪照片（13张）
+    // 1. 猫咪照片：前 8 张按档案顺序一一对应（照片花色 / 品种与文字一致）
+    //    1 橘胖(橘白) 2 墨墨(深灰) 3 三花(三花) 4 大橘(橘色虎斑) 5 小白(纯白长毛)
+    //    6 狸花(狸花纹) 7 咪咪(灰白双色) 8 小虎(虎斑加白)
     vector<wstring> catFiles = {
-        L"huaban-3032465140.jpg", L"huaban-4369975109.jpg", L"huaban-5571918750.png",
-        L"huaban-6652855640.jpg", L"huaban-6941861002.jpg", L"huaban-7032976142.jpg",
-        L"huaban-7052091256.jpg", L"huaban-7258079228.png", L"huaban-2814133296.png",
-        L"huaban-6273260097.png", L"huaban-6665716883.png", L"huaban-6902347354.png",
-        L"huaban-7036868982.jpg",
+        L"huaban-6665716883.png",   // 橘胖：橘白长毛
+        L"huaban-7036868982.jpg",   // 墨墨：深灰短毛
+        L"huaban-7052091256.jpg",   // 三花：三花母猫
+        L"huaban-2814133296.png",   // 大橘：橘色长毛、体型壮硕
+        L"huaban-6902347354.png",   // 小白：纯白长毛
+        L"huaban-3032465140.jpg",   // 狸花：棕黑虎斑加白
+        L"huaban-6652855640.jpg",   // 咪咪：灰白双色英短
+        L"huaban-7258079228.png",   // 小虎：虎斑加白小猫
+        L"huaban-4369975109.jpg", L"huaban-5571918750.png", L"huaban-6273260097.png",
+        L"huaban-6941861002.jpg", L"huaban-7032976142.jpg",
     };
     for (auto& f : catFiles) catPhotos_.push_back(loadBmp(L"data/图片/小猫/" + f));
 
@@ -3695,6 +3842,9 @@ bool MainWindow::loadImages() {
     // 7. 关于页大图（从参考图抠出的猫咪，PNG 透明底）
     aboutCat_   = loadBmp(L"data/图片/关于页/猫咪.png");
 
+    // 7.5 启动封面插画
+    coverBmp_   = loadBmp(L"data/图片/封面.jpg");
+
     // 8. 抠好的装饰图案（去白底 + 透明通道，运行时再调色/调透明度）
     for (int i = 1; i <= 8; ++i) {
         wchar_t buf[80];
@@ -3731,14 +3881,23 @@ void MainWindow::drawBadgeIcon(HDC hdc, int cx, int cy, int r, COLORREF tone, in
 
 void MainWindow::drawBitmapScaled(HDC hdc, Bitmap* bmp, RECT rc) {
     if (!bmp) return;
-    Gdiplus::Graphics g(hdc);
-    g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
     int bw = bmp->GetWidth(), bh = bmp->GetHeight();
     if (bw <= 0 || bh <= 0) return;
-    double scale = min((double)(rc.right - rc.left) / bw, (double)(rc.bottom - rc.top) / bh);
-    int dw = (int)(bw * scale), dh = (int)(bh * scale);
-    g.DrawImage(bmp, rc.left + ((rc.right - rc.left) - dw) / 2,
-                rc.top + ((rc.bottom - rc.top) - dh) / 2, dw, dh);
+    // 先把逻辑矩形换算成物理像素，再在 MM_TEXT 下贴图：避免映射模式对位图二次缩放而发糊
+    RECT ph{ px(rc.left), py(rc.top), px(rc.right), py(rc.bottom) };
+    double scale = min((double)(ph.right - ph.left) / bw, (double)(ph.bottom - ph.top) / bh);
+    int dw = (int)(bw * scale + 0.5), dh = (int)(bh * scale + 0.5);
+    int saved = SaveDC(hdc);
+    SetMapMode(hdc, MM_TEXT);
+    {
+        Gdiplus::Graphics g(hdc);
+        g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
+        g.DrawImage(bmp, ph.left + ((ph.right - ph.left) - dw) / 2,
+                    ph.top + ((ph.bottom - ph.top) - dh) / 2, dw, dh);
+    }
+    RestoreDC(hdc, saved);
 }
 
 // ---- 装饰图案绘制：抠好的图案按需调色 + 调透明度，散布到页面留白处 ----
@@ -3754,6 +3913,11 @@ void MainWindow::drawDeco(HDC hdc, int idx, int cx, int cy, int size, COLORREF t
     float s = (float)size / max(bw, bh);                 // 等比缩放到指定最长边
     int dw = (int)(bw * s + 0.5f), dh = (int)(bh * s + 0.5f);
     if (dw < 2 || dh < 2) return;
+
+    // 逻辑坐标 -> 物理像素，再切到 MM_TEXT 绘制，保证图案在高分屏上不被二次缩放
+    int pcx = px(cx), pcy = py(cy);
+    dw = (int)(dw * uiScaleX_ + 0.5f);
+    dh = (int)(dh * uiScaleY_ + 0.5f);
 
     float r = GetRValue(tint) / 255.0f;
     float g = GetGValue(tint) / 255.0f;
@@ -3772,10 +3936,17 @@ void MainWindow::drawDeco(HDC hdc, int idx, int cx, int cy, int size, COLORREF t
     Gdiplus::ImageAttributes attr;
     attr.SetColorMatrix(&cm);
 
-    Gdiplus::Graphics gfx(hdc);
-    gfx.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-    gfx.DrawImage(b, Gdiplus::Rect(cx - dw / 2, cy - dh / 2, dw, dh),
-                  0, 0, (int)bw, (int)bh, Gdiplus::UnitPixel, &attr);
+    int savedDc = SaveDC(hdc);
+    SetMapMode(hdc, MM_TEXT);
+    {
+        Gdiplus::Graphics gfx(hdc);
+        gfx.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+        gfx.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+        gfx.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
+        gfx.DrawImage(b, Gdiplus::Rect(pcx - dw / 2, pcy - dh / 2, dw, dh),
+                      0, 0, (int)bw, (int)bh, Gdiplus::UnitPixel, &attr);
+    }
+    RestoreDC(hdc, savedDc);
 }
 
 // ---- 装饰布局：位置按页面比例存 data/decor_layout.csv，可手动拖拽 ----

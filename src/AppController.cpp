@@ -166,8 +166,8 @@ void AppController::seedDemoData() {
     // ---- 8 只猫咪档案 ----
     cats_.add(make_shared<Cat>(0, "橘胖", "橘白相间", "公",
         Cat::HEALTHY, true, "3号宿舍楼下", "林小满", "亲人，会翻肚皮，虎斑加白"));
-    cats_.add(make_shared<Cat>(0, "墨墨", "纯黑短毛", "母",
-        Cat::WEAK, false, "图书馆侧门", "周子昂", "胆小，需循序渐进，玄猫"));
+    cats_.add(make_shared<Cat>(0, "墨墨", "深灰短毛", "母",
+        Cat::WEAK, false, "图书馆侧门", "周子昂", "胆小，需循序渐进，毛色偏深的灰猫"));
     cats_.add(make_shared<Cat>(0, "三花", "三花色", "母",
         Cat::HEALTHY, true, "食堂后巷", "林小满", "已绝育，亲人，三花母猫"));
     cats_.add(make_shared<Cat>(0, "大橘", "橘色虎斑", "公",

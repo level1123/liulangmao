@@ -267,6 +267,9 @@ private:
     void showFeedDialog();
     void showAboutDialog();
 
+    // 背景音乐（data/bgm.mp3，循环播放）
+    void startBgm();
+
     // ---- 自绘工具 ----
     void drawRoundRect(HDC hdc, RECT rc, COLORREF fill, COLORREF border, int radius);
     // 竖向渐变填充的圆角块（用于卡片背景，做出柔和过渡）
@@ -296,7 +299,13 @@ private:
     Gdiplus::Bitmap* campusMap_ = nullptr;      // 校园地图（主）
     Gdiplus::Bitmap* campusMap2_ = nullptr;     // 第二张地图
     Gdiplus::Bitmap* aboutCat_ = nullptr;       // 关于页大图（抠好的猫咪，带透明通道）
+    Gdiplus::Bitmap* coverBmp_ = nullptr;       // 启动封面插画
     bool imagesLoaded_ = false;
+
+    // ---- 启动封面：显示插画 + 标题，点一下才进入系统 ----
+    bool splash_ = true;
+    void drawSplash(HDC hdc);
+    void setUIEnabled(bool enabled);            // 封面期间隐藏/显示子控件
 
     // 点位页视图切换：true=地图版，false=文字版（默认）
     bool pointsMapView_ = false;
